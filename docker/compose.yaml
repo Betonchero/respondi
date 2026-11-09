@@ -1,0 +1,24 @@
+services:
+  respondi:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: respondi:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      RESPONDI_BIND: "0.0.0.0:8080"
+      RUST_LOG: "info"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:?set OPENAI_API_KEY}"
+    volumes:
+      - ../respondi.toml:/etc/respondi/respondi.toml:ro
+    command: ["--config", "/etc/respondi/respondi.toml"]
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

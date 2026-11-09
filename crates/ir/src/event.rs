@@ -38,6 +38,8 @@ pub enum Event {
     },
     /// A chunk of reasoning text.
     ReasoningDelta(String),
+    /// A chunk of reasoning summary text.
+    ReasoningSummaryDelta(String),
     /// Token usage became available.
     Usage(Usage),
     /// Generation finished.

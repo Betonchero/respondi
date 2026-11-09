@@ -10,6 +10,7 @@ pub mod client;
 pub mod config;
 pub mod request;
 pub mod response;
+pub mod stream;
 
 pub use client::OpenAiChat;
 pub use config::{Config, MaxTokensField};

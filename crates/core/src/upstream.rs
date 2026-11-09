@@ -14,6 +14,11 @@ pub type EventStream = Pin<Box<dyn Stream<Item = Result<Event, UpstreamError>> +
 /// A provider that can complete and stream responses.
 #[async_trait]
 pub trait Upstream: Send + Sync {
+    /// The model used when a request does not name one.
+    fn default_model(&self) -> &str {
+        ""
+    }
+
     /// Complete a request without streaming.
     async fn complete(&self, request: Request) -> Result<Response, UpstreamError>;
 

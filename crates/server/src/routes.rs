@@ -6,10 +6,11 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderValue, Request, header};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use respondi_core::{convert, ids};
-use respondi_protocol::{CreateResponseBody, ResponseResource};
+use futures_util::StreamExt;
+use respondi_core::{assemble, convert, ids};
+use respondi_protocol::{CreateResponseBody, ResponseResource, encode_event};
 use serde_json::{Value, json};
 use tracing::Instrument;
 
@@ -33,10 +34,7 @@ async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
-async fn create_response(
-    State(state): State<AppState>,
-    body: Body,
-) -> Result<Json<ResponseResource>, ApiError> {
+async fn create_response(State(state): State<AppState>, body: Body) -> Result<Response, ApiError> {
     let limit = state.max_body_bytes();
     let bytes = axum::body::to_bytes(body, limit)
         .await
@@ -46,13 +44,32 @@ async fn create_response(
     request.validate()?;
 
     let ir_request = convert::request_from_protocol(&request);
+    if ir_request.stream {
+        let events = state.upstream().stream(ir_request).await?;
+        let id = ids::response_id();
+        let created_at = respondi_protocol::now_unix();
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| state.upstream().default_model().to_owned());
+        let frames = assemble::assemble(events, id, model, created_at, request)
+            .map(|event| encode_event(&event).map_err(std::io::Error::other));
+
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header(header::CONNECTION, "keep-alive")
+            .body(Body::from_stream(frames))
+            .map_err(|error| ApiError::internal(error.to_string()));
+    }
+
     let response = state.upstream().complete(ir_request).await?;
 
     let id = ids::response_id();
     let created_at = respondi_protocol::now_unix();
     let resource = convert::response_to_protocol(&response, &request, id, created_at);
 
-    Ok(Json(resource))
+    Ok(Json::<ResponseResource>(resource).into_response())
 }
 
 async fn require_auth(

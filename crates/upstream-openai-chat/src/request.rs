@@ -22,7 +22,10 @@ pub fn encode(
         "messages".to_owned(),
         Value::Array(encode_messages(request)?),
     );
-    body.insert("stream".to_owned(), Value::Bool(false));
+    body.insert("stream".to_owned(), Value::Bool(request.stream));
+    if request.stream {
+        body.insert("stream_options".to_owned(), json!({"include_usage": true}));
+    }
 
     if !request.tools.is_empty() {
         body.insert(
@@ -68,11 +71,6 @@ pub fn encode(
 }
 
 fn reject_unsupported(request: &Request) -> Result<(), UpstreamError> {
-    if request.stream {
-        return Err(UpstreamError::unsupported(
-            "streaming responses are not supported yet",
-        ));
-    }
     if request.background {
         return Err(UpstreamError::unsupported(
             "background responses are not supported",

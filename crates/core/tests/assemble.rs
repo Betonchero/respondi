@@ -1,0 +1,337 @@
+//! Streaming assembly tests.
+
+use futures_util::{StreamExt, stream};
+use respondi_core::{EventStream, UpstreamError, assemble};
+use respondi_ir::{Event, Finish, Usage};
+use respondi_protocol::{CreateResponseBody, ItemField, ResponseStatus, StreamingEvent};
+
+fn request() -> CreateResponseBody {
+    CreateResponseBody {
+        model: Some("gpt-test".to_owned()),
+        ..Default::default()
+    }
+}
+
+async fn collect(events: Vec<Result<Event, UpstreamError>>) -> Vec<StreamingEvent> {
+    let stream: EventStream = Box::pin(stream::iter(events));
+    assemble(stream, "resp_test", "gpt-test", 1_700_000_000, request())
+        .collect()
+        .await
+}
+
+fn types(events: &[StreamingEvent]) -> Vec<&'static str> {
+    events.iter().map(StreamingEvent::event_type).collect()
+}
+
+fn final_response(events: &[StreamingEvent]) -> &respondi_protocol::ResponseResource {
+    match events.last().expect("terminal event") {
+        StreamingEvent::ResponseCompleted { response, .. }
+        | StreamingEvent::ResponseIncomplete { response, .. }
+        | StreamingEvent::ResponseFailed { response, .. } => response,
+        other => panic!("expected a terminal event, got {}", other.event_type()),
+    }
+}
+
+fn assert_sequence_numbers(events: &[StreamingEvent]) {
+    for (expected, event) in events.iter().enumerate() {
+        assert_eq!(event.sequence_number(), expected as u64);
+    }
+}
+
+#[tokio::test]
+async fn assembles_a_text_response() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::TextDelta("hello".to_owned())),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    assert_eq!(
+        types(&events),
+        vec![
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed",
+        ]
+    );
+    assert_sequence_numbers(&events);
+
+    let response = final_response(&events);
+    assert_eq!(response.status, ResponseStatus::Completed);
+    assert_eq!(response.output.len(), 1);
+    match &response.output[0] {
+        ItemField::Message { content, .. } => {
+            assert_eq!(content.len(), 1);
+        }
+        other => panic!("expected message item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn assembles_a_tool_call_response() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ToolCallStart {
+            index: 0,
+            id: "call_1".to_owned(),
+            name: "lookup".to_owned(),
+        }),
+        Ok(Event::ToolCallDelta {
+            index: 0,
+            arguments: "{\"q\":".to_owned(),
+        }),
+        Ok(Event::ToolCallDelta {
+            index: 0,
+            arguments: "\"x\"}".to_owned(),
+        }),
+        Ok(Event::ToolCallEnd {
+            index: 0,
+            call_id: "call_1".to_owned(),
+            name: "lookup".to_owned(),
+            arguments: "{\"q\":\"x\"}".to_owned(),
+        }),
+        Ok(Event::Finish(Finish::ToolCalls)),
+    ])
+    .await;
+
+    assert_eq!(
+        types(&events),
+        vec![
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.function_call_arguments.delta",
+            "response.function_call_arguments.delta",
+            "response.function_call_arguments.done",
+            "response.output_item.done",
+            "response.completed",
+        ]
+    );
+    assert_sequence_numbers(&events);
+
+    let response = final_response(&events);
+    match &response.output[0] {
+        ItemField::FunctionCall {
+            call_id,
+            name,
+            arguments,
+            status,
+            ..
+        } => {
+            assert_eq!(call_id, "call_1");
+            assert_eq!(name, "lookup");
+            assert_eq!(arguments, "{\"q\":\"x\"}");
+            assert_eq!(*status, respondi_protocol::FunctionCallStatus::Completed);
+        }
+        other => panic!("expected function call item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn assembles_reasoning_before_the_message() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ReasoningDelta("think".to_owned())),
+        Ok(Event::TextDelta("answer".to_owned())),
+        Ok(Event::Usage(Usage {
+            input_tokens: 10,
+            output_tokens: 4,
+            total_tokens: 14,
+            cached_tokens: 2,
+            reasoning_tokens: 3,
+        })),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    assert_eq!(
+        types(&events),
+        vec![
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.reasoning.delta",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.reasoning.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed",
+        ]
+    );
+    assert_sequence_numbers(&events);
+
+    let response = final_response(&events);
+    assert_eq!(response.output.len(), 2);
+    assert!(matches!(response.output[0], ItemField::Reasoning { .. }));
+    assert!(matches!(response.output[1], ItemField::Message { .. }));
+    let usage = response.usage.as_ref().expect("usage");
+    assert_eq!(usage.input_tokens, 10);
+    assert_eq!(usage.output_tokens, 4);
+    assert_eq!(usage.total_tokens, 14);
+    assert_eq!(usage.input_tokens_details.cached_tokens, 2);
+    assert_eq!(usage.output_tokens_details.reasoning_tokens, 3);
+}
+
+#[tokio::test]
+async fn assembles_reasoning_summary_parts() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ReasoningSummaryDelta("summary".to_owned())),
+        Ok(Event::TextDelta("answer".to_owned())),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    assert_eq!(
+        types(&events),
+        vec![
+            "response.created",
+            "response.in_progress",
+            "response.output_item.added",
+            "response.reasoning_summary_part.added",
+            "response.reasoning_summary_text.delta",
+            "response.output_item.added",
+            "response.content_part.added",
+            "response.output_text.delta",
+            "response.reasoning_summary_text.done",
+            "response.reasoning_summary_part.done",
+            "response.output_item.done",
+            "response.output_text.done",
+            "response.content_part.done",
+            "response.output_item.done",
+            "response.completed",
+        ]
+    );
+    assert_sequence_numbers(&events);
+
+    let response = final_response(&events);
+    match &response.output[0] {
+        ItemField::Reasoning {
+            content, summary, ..
+        } => {
+            assert!(content.is_none());
+            assert_eq!(summary.len(), 1);
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn assembles_an_incomplete_response() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::TextDelta("partial".to_owned())),
+        Ok(Event::Finish(Finish::Length)),
+    ])
+    .await;
+
+    assert_eq!(
+        events.last().expect("terminal").event_type(),
+        "response.incomplete"
+    );
+    let response = final_response(&events);
+    assert_eq!(response.status, ResponseStatus::Incomplete);
+    assert_eq!(
+        response
+            .incomplete_details
+            .as_ref()
+            .map(|d| d.reason.as_str()),
+        Some("max_output_tokens")
+    );
+}
+
+#[tokio::test]
+async fn assembles_a_failed_response_after_an_upstream_error() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::TextDelta("partial".to_owned())),
+        Err(UpstreamError::Timeout),
+    ])
+    .await;
+
+    assert_eq!(
+        &types(&events)[types(&events).len() - 2..],
+        &["error", "response.failed"]
+    );
+    assert_sequence_numbers(&events);
+
+    let response = final_response(&events);
+    assert_eq!(response.status, ResponseStatus::Failed);
+    assert_eq!(
+        response.error.as_ref().map(|error| error.code.as_str()),
+        Some("timeout")
+    );
+    match &response.output[0] {
+        ItemField::Message {
+            status, content, ..
+        } => {
+            assert_eq!(*status, respondi_protocol::MessageStatus::Incomplete);
+            assert_eq!(content.len(), 1);
+        }
+        other => panic!("expected message item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn assembles_a_terminal_event_when_the_upstream_ends_without_finish() {
+    let events = collect(vec![Ok(Event::Start), Ok(Event::TextDelta("x".to_owned()))]).await;
+
+    assert_eq!(
+        events.last().expect("terminal").event_type(),
+        "response.completed"
+    );
+    assert_eq!(final_response(&events).status, ResponseStatus::Completed);
+}
+
+#[tokio::test]
+async fn assembles_interleaved_text_and_tool_calls() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::TextDelta("a".to_owned())),
+        Ok(Event::ToolCallStart {
+            index: 0,
+            id: "call_1".to_owned(),
+            name: "lookup".to_owned(),
+        }),
+        Ok(Event::ToolCallDelta {
+            index: 0,
+            arguments: "{}".to_owned(),
+        }),
+        Ok(Event::TextDelta("b".to_owned())),
+        Ok(Event::ToolCallEnd {
+            index: 0,
+            call_id: "call_1".to_owned(),
+            name: "lookup".to_owned(),
+            arguments: "{}".to_owned(),
+        }),
+        Ok(Event::Finish(Finish::ToolCalls)),
+    ])
+    .await;
+
+    let response = final_response(&events);
+    assert_eq!(response.output.len(), 2);
+    match &response.output[0] {
+        ItemField::Message { content, .. } => {
+            assert!(matches!(
+                &content[0],
+                respondi_protocol::ContentPart::OutputText { text, .. } if text == "ab"
+            ));
+        }
+        other => panic!("expected message item, got {other:?}"),
+    }
+    assert!(matches!(response.output[1], ItemField::FunctionCall { .. }));
+    assert_sequence_numbers(&events);
+}

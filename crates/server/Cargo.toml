@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 axum.workspace = true
+futures-util.workspace = true
 respondi-core = { path = "../core" }
 respondi-ir = { path = "../ir" }
 respondi-protocol = { path = "../protocol" }

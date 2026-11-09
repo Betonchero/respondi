@@ -6,11 +6,13 @@
 //! provider means adding a crate that implements the upstream trait and a
 //! config entry.
 
+pub mod assemble;
 pub mod convert;
 pub mod error;
 pub mod ids;
 pub mod upstream;
 
+pub use assemble::{Assembler, assemble};
 pub use error::{ConvertError, UpstreamError};
 pub use upstream::{EventStream, Upstream};
 

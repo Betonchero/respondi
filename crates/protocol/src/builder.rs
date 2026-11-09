@@ -106,6 +106,12 @@ impl ResponseBuilder {
         builder
     }
 
+    /// Set when the response was created.
+    pub fn created_at(mut self, at: i64) -> Self {
+        self.response.created_at = at;
+        self
+    }
+
     /// Finish the builder.
     pub fn build(self) -> ResponseResource {
         self.response

@@ -1,11 +1,15 @@
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use respondi_core::{Upstream, UpstreamError};
 use respondi_ir::{
-    Finish, Item, Message, Part, ReasoningEffort, Request, Role, TextFormat, Tool, ToolCall,
+    Event, Finish, Item, Message, Part, ReasoningEffort, Request, Role, TextFormat, Tool, ToolCall,
     ToolChoice, ToolMode, ToolOutput,
 };
-use respondi_upstream_openai_chat::{Config, MaxTokensField, OpenAiChat, request, response};
+use respondi_upstream_openai_chat::{
+    Config, MaxTokensField, OpenAiChat, request, response,
+    stream::{ChatStreamDecoder, SseParser},
+};
 use serde_json::json;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -131,6 +135,18 @@ fn max_tokens_field_is_configurable() {
 }
 
 #[test]
+fn encodes_streaming_requests_with_usage() {
+    let mut request = base_request();
+    request.stream = true;
+
+    let encoded =
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
+
+    assert_eq!(encoded["stream"], true);
+    assert_eq!(encoded["stream_options"]["include_usage"], true);
+}
+
+#[test]
 fn rejects_unsupported_request_features() {
     let mut request = base_request();
     request.previous_response_id = Some("resp_1".to_owned());
@@ -141,13 +157,6 @@ fn rejects_unsupported_request_features() {
 
     let mut request = base_request();
     request.background = true;
-    assert!(matches!(
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
-        Err(UpstreamError::Unsupported(_))
-    ));
-
-    let mut request = base_request();
-    request.stream = true;
     assert!(matches!(
         request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
         Err(UpstreamError::Unsupported(_))
@@ -361,6 +370,127 @@ fn decodes_error_envelopes() {
     }
 }
 
+#[test]
+fn sse_parser_handles_partial_chunks_and_multiline_data() {
+    let mut parser = SseParser::new();
+    parser.feed(b"data: {\"a\":");
+    parser.feed(b"1}\n\ndata: second");
+    assert_eq!(parser.pop().as_deref(), Some("{\"a\":1}"));
+    assert_eq!(parser.pop(), None);
+
+    parser.feed(b"\n\n");
+    assert_eq!(parser.pop().as_deref(), Some("second"));
+}
+
+#[test]
+fn stream_decoder_emits_text_usage_and_finish() {
+    let mut decoder = ChatStreamDecoder::new();
+    let first = decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]}"#,
+        )
+        .expect("chunk");
+    assert_eq!(first, vec![Event::TextDelta("Hel".to_owned())]);
+
+    let second = decoder
+        .on_data(r#"{"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}"#)
+        .expect("chunk");
+    assert_eq!(second, vec![Event::TextDelta("lo".to_owned())]);
+
+    decoder
+        .on_data(
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}"#,
+        )
+        .expect("usage");
+
+    let final_events = decoder.finalize();
+    assert!(matches!(
+        final_events[0],
+        Event::Usage(respondi_ir::Usage {
+            input_tokens: 3,
+            output_tokens: 2,
+            total_tokens: 5,
+            ..
+        })
+    ));
+    assert_eq!(final_events[1], Event::Finish(Finish::Stop));
+}
+
+#[test]
+fn stream_decoder_emits_tool_call_lifecycle() {
+    let mut decoder = ChatStreamDecoder::new();
+    decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":""}}]},"finish_reason":null}]}"#,
+        )
+        .expect("start");
+    decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"q\":"}}]},"finish_reason":null}]}"#,
+        )
+        .expect("delta");
+    decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"x\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        )
+        .expect("delta");
+
+    let events = decoder.finalize();
+    assert_eq!(
+        events[0],
+        Event::ToolCallEnd {
+            index: 0,
+            call_id: "call_1".to_owned(),
+            name: "lookup".to_owned(),
+            arguments: "{\"q\":\"x\"}".to_owned(),
+        }
+    );
+    assert_eq!(events[1], Event::Finish(Finish::ToolCalls));
+}
+
+#[test]
+fn stream_decoder_prefers_reasoning_content() {
+    let mut decoder = ChatStreamDecoder::new();
+    let events = decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"reasoning_content":"de facto","reasoning":"openrouter"},"finish_reason":null}]}"#,
+        )
+        .expect("chunk");
+
+    assert_eq!(events, vec![Event::ReasoningDelta("de facto".to_owned())]);
+}
+
+#[test]
+fn stream_decoder_maps_reasoning_summary_details() {
+    let mut decoder = ChatStreamDecoder::new();
+    let events = decoder
+        .on_data(
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","text":"summary"}]},"finish_reason":null}]}"#,
+        )
+        .expect("chunk");
+
+    assert_eq!(
+        events,
+        vec![Event::ReasoningSummaryDelta("summary".to_owned())]
+    );
+}
+
+#[test]
+fn stream_decoder_reports_error_chunks() {
+    let mut decoder = ChatStreamDecoder::new();
+    let error = decoder
+        .on_data(r#"{"error":{"message":"boom","code":"server_error"}}"#)
+        .expect_err("error");
+
+    assert!(matches!(
+        error,
+        UpstreamError::Status {
+            code: Some(ref code),
+            ..
+        } if code == "server_error"
+    ));
+}
+
 fn client(base_url: String, timeout: Duration) -> OpenAiChat {
     OpenAiChat::new(Config {
         base_url,
@@ -397,6 +527,54 @@ async fn completes_against_a_mock_upstream() {
     assert_eq!(response.finish, Finish::Stop);
     assert!(
         matches!(&response.items[0], Item::Message(message) if message.role == Role::Assistant)
+    );
+}
+
+#[tokio::test]
+async fn streams_events_from_a_mock_upstream() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let mut request = base_request();
+    request.stream = true;
+    let mut stream = client(server.uri(), Duration::from_secs(5))
+        .stream(request)
+        .await
+        .expect("stream");
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.expect("event"));
+    }
+
+    assert_eq!(
+        events,
+        vec![
+            Event::Start,
+            Event::TextDelta("Hel".to_owned()),
+            Event::TextDelta("lo".to_owned()),
+            Event::Usage(respondi_ir::Usage {
+                input_tokens: 3,
+                output_tokens: 2,
+                total_tokens: 5,
+                cached_tokens: 0,
+                reasoning_tokens: 0,
+            }),
+            Event::Finish(Finish::Stop),
+        ]
     );
 }
 

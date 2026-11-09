@@ -30,8 +30,10 @@ struct ChatResponseMessage {
 }
 
 #[derive(Debug, Deserialize)]
-struct ChatReasoningDetail {
-    text: Option<String>,
+pub(crate) struct ChatReasoningDetail {
+    #[serde(rename = "type")]
+    pub(crate) type_: Option<String>,
+    pub(crate) text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,22 +50,22 @@ struct ChatResponseFunction {
 }
 
 #[derive(Debug, Deserialize)]
-struct ChatUsage {
-    prompt_tokens: Option<i64>,
-    completion_tokens: Option<i64>,
-    total_tokens: Option<i64>,
-    prompt_tokens_details: Option<PromptTokensDetails>,
-    completion_tokens_details: Option<CompletionTokensDetails>,
+pub(crate) struct ChatUsage {
+    pub(crate) prompt_tokens: Option<i64>,
+    pub(crate) completion_tokens: Option<i64>,
+    pub(crate) total_tokens: Option<i64>,
+    pub(crate) prompt_tokens_details: Option<PromptTokensDetails>,
+    pub(crate) completion_tokens_details: Option<CompletionTokensDetails>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PromptTokensDetails {
-    cached_tokens: Option<i64>,
+pub(crate) struct PromptTokensDetails {
+    pub(crate) cached_tokens: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct CompletionTokensDetails {
-    reasoning_tokens: Option<i64>,
+pub(crate) struct CompletionTokensDetails {
+    pub(crate) reasoning_tokens: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,10 +74,10 @@ struct ErrorEnvelope {
 }
 
 #[derive(Debug, Deserialize)]
-struct ErrorBody {
-    message: Option<String>,
-    code: Option<String>,
-    param: Option<String>,
+pub(crate) struct ErrorBody {
+    pub(crate) message: Option<String>,
+    pub(crate) code: Option<String>,
+    pub(crate) param: Option<String>,
 }
 
 /// Decode a successful Chat Completions response.
@@ -130,19 +132,7 @@ pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamEr
     }
 
     let finish = finish_from_reason(choice.finish_reason.as_deref());
-    let usage = payload.usage.map(|usage| Usage {
-        input_tokens: usage.prompt_tokens.unwrap_or_default(),
-        output_tokens: usage.completion_tokens.unwrap_or_default(),
-        total_tokens: usage.total_tokens.unwrap_or_default(),
-        cached_tokens: usage
-            .prompt_tokens_details
-            .and_then(|details| details.cached_tokens)
-            .unwrap_or_default(),
-        reasoning_tokens: usage
-            .completion_tokens_details
-            .and_then(|details| details.reasoning_tokens)
-            .unwrap_or_default(),
-    });
+    let usage = payload.usage.map(usage_from_chat);
 
     Ok(Response {
         id: payload.id,
@@ -207,7 +197,23 @@ fn reasoning_text(message: &ChatResponseMessage) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn finish_from_reason(reason: Option<&str>) -> Finish {
+pub(crate) fn usage_from_chat(usage: ChatUsage) -> Usage {
+    Usage {
+        input_tokens: usage.prompt_tokens.unwrap_or_default(),
+        output_tokens: usage.completion_tokens.unwrap_or_default(),
+        total_tokens: usage.total_tokens.unwrap_or_default(),
+        cached_tokens: usage
+            .prompt_tokens_details
+            .and_then(|details| details.cached_tokens)
+            .unwrap_or_default(),
+        reasoning_tokens: usage
+            .completion_tokens_details
+            .and_then(|details| details.reasoning_tokens)
+            .unwrap_or_default(),
+    }
+}
+
+pub(crate) fn finish_from_reason(reason: Option<&str>) -> Finish {
     match reason {
         Some("stop") | None => Finish::Stop,
         Some("length") => Finish::Length,

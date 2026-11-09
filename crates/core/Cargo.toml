@@ -1,0 +1,16 @@
+[package]
+name = "respondi-core"
+description = "Upstream traits, response assembly, and error mapping"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+respondi-ir = { path = "../ir" }
+respondi-protocol = { path = "../protocol" }
+thiserror.workspace = true

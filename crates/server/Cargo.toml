@@ -1,0 +1,34 @@
+[package]
+name = "respondi-server"
+description = "OpenResponses-compatible local gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "respondi_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "respondi"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+respondi-core = { path = "../core" }
+respondi-ir = { path = "../ir" }
+respondi-protocol = { path = "../protocol" }
+respondi-upstream-openai-chat = { path = "../upstream-openai-chat" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

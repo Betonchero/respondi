@@ -6,9 +6,6 @@
 Rust. Clients speak only OpenResponses (`POST /v1/responses`, JSON and SSE);
 `respondi` translates to upstream providers such as OpenAI Chat Completions.
 
-- Project and design: [`PROJECT.md`](PROJECT.md)
-- Implementation plan: [`TASKS.md`](TASKS.md)
-
 **Status:** Phase 0 (bootstrap). The server currently exposes `/healthz`;
 the OpenResponses endpoint lands in Phase 2.
 

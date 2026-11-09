@@ -1,0 +1,25 @@
+# respondi configuration.
+#
+# Copy to `respondi.toml` and edit. Environment variables override the file:
+#   RESPONDI_BIND   -> server.bind
+#   RUST_LOG        -> logging.level
+# Secrets should be written as `env:NAME` so they stay out of the file.
+
+[server]
+# Loopback by default. In a container set RESPONDI_BIND=0.0.0.0:8080.
+bind = "127.0.0.1:8080"
+# Optional. When set, clients must send `Authorization: Bearer <key>`.
+# api_key = "env:RESPONDI_API_KEY"
+
+[upstream]
+kind = "openai-chat"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+default_model = "gpt-4o-mini"
+# Some OpenAI-compatible servers still require `max_tokens`.
+max_tokens_field = "max_completion_tokens"
+timeout_secs = 120
+
+[logging]
+level = "info"
+format = "text" # or "json"

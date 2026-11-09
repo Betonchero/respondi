@@ -12,6 +12,8 @@ bind = "127.0.0.1:8080"
 # api_key = "env:RESPONDI_API_KEY"
 # Largest accepted request body, in bytes. Defaults to 16 MiB.
 max_body_bytes = 16777216
+# Maximum number of responses handled at once. Defaults to 64.
+max_concurrent_requests = 64
 
 [upstream]
 kind = "openai-chat"
@@ -20,7 +22,12 @@ api_key = "env:OPENAI_API_KEY"
 default_model = "gpt-4o-mini"
 # Some OpenAI-compatible servers still require `max_tokens`.
 max_tokens_field = "max_completion_tokens"
+# Total and connection-establishment timeouts, in seconds.
 timeout_secs = 120
+connect_timeout_secs = 10
+# Retry transient failures (timeouts, connection errors, 408/429/5xx).
+retry_attempts = 2
+retry_backoff_ms = 250
 
 [logging]
 level = "info"

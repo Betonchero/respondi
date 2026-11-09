@@ -45,6 +45,12 @@ pub struct Config {
     pub max_tokens_field: MaxTokensField,
     /// The total request timeout.
     pub timeout: Duration,
+    /// The connection-establishment timeout.
+    pub connect_timeout: Duration,
+    /// How many times to retry a transient failure.
+    pub retry_attempts: u32,
+    /// The base delay between retries.
+    pub retry_backoff: Duration,
 }
 
 impl Default for Config {
@@ -55,6 +61,9 @@ impl Default for Config {
             default_model: "gpt-4o-mini".to_owned(),
             max_tokens_field: MaxTokensField::MaxCompletionTokens,
             timeout: Duration::from_secs(120),
+            connect_timeout: Duration::from_secs(10),
+            retry_attempts: 2,
+            retry_backoff: Duration::from_millis(250),
         }
     }
 }

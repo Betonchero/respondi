@@ -492,12 +492,19 @@ fn stream_decoder_reports_error_chunks() {
 }
 
 fn client(base_url: String, timeout: Duration) -> OpenAiChat {
+    client_with(base_url, timeout, 0)
+}
+
+fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> OpenAiChat {
     OpenAiChat::new(Config {
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gpt-default".to_owned(),
         max_tokens_field: MaxTokensField::MaxCompletionTokens,
         timeout,
+        connect_timeout: Duration::from_secs(2),
+        retry_attempts,
+        retry_backoff: Duration::from_millis(1),
     })
     .expect("client")
 }
@@ -576,6 +583,107 @@ async fn streams_events_from_a_mock_upstream() {
             Event::Finish(Finish::Stop),
         ]
     );
+}
+
+#[tokio::test]
+async fn retries_transient_upstream_failures() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+            "error": {"message": "temporary"}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_retry",
+            "model": "gpt-test",
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]
+        })))
+        .mount(&server)
+        .await;
+
+    let response = client_with(server.uri(), Duration::from_secs(5), 1)
+        .complete(base_request())
+        .await
+        .expect("completion");
+
+    assert_eq!(response.finish, Finish::Stop);
+}
+
+#[tokio::test]
+async fn does_not_retry_client_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": {"message": "bad request"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_with(server.uri(), Duration::from_secs(5), 2)
+        .complete(base_request())
+        .await
+        .expect_err("error");
+
+    assert!(matches!(error, UpstreamError::Status { status: 400, .. }));
+}
+
+#[test]
+fn sse_parser_never_panics_on_arbitrary_bytes() {
+    for seed in 0..512u64 {
+        let bytes = arbitrary(seed, (seed as usize * 7) % 300);
+        let mut parser = SseParser::new();
+        for chunk in bytes.chunks(7) {
+            parser.feed(chunk);
+            while parser.pop().is_some() {}
+        }
+        parser.finish();
+        while parser.pop().is_some() {}
+    }
+}
+
+#[test]
+fn stream_decoder_never_panics_on_arbitrary_payloads() {
+    for seed in 0..512u64 {
+        let bytes = arbitrary(seed, (seed as usize * 5) % 200);
+        let payload = String::from_utf8_lossy(&bytes);
+        let mut decoder = ChatStreamDecoder::new();
+        let _ = decoder.on_data(&payload);
+        let _ = decoder.finalize();
+    }
+}
+
+fn arbitrary(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state & 0xff) as u8
+        })
+        .collect()
+}
+
+#[test]
+fn translates_error_bodies_without_leaking_html() {
+    let error = response::decode_error(502, b"<html>internal stack trace</html>");
+
+    match error {
+        UpstreamError::Status {
+            status, message, ..
+        } => {
+            assert_eq!(status, 502);
+            assert_eq!(message, "upstream returned status 502");
+        }
+        other => panic!("unexpected error: {other}"),
+    }
 }
 
 #[tokio::test]

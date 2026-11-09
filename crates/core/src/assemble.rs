@@ -450,7 +450,12 @@ impl Assembler {
 
         let mut events = vec![self.emit(StreamingEvent::Error {
             sequence_number: 0,
-            error: ErrorPayload::new("server_error", Some(code.clone()), message.clone(), param),
+            error: ErrorPayload::new(
+                error_type(&code),
+                Some(code.clone()),
+                message.clone(),
+                param,
+            ),
         })];
         let response = self.failed_snapshot(code, message);
         events.push(self.emit(StreamingEvent::ResponseFailed {
@@ -741,6 +746,17 @@ impl Assembler {
 
     fn emit(&mut self, event: StreamingEvent) -> StreamingEvent {
         self.sequencer.assign(event)
+    }
+}
+
+fn error_type(code: &str) -> &'static str {
+    match code {
+        "invalid_request" => "invalid_request_error",
+        "authentication_error" => "authentication_error",
+        "permission_denied" => "permission_error",
+        "not_found" => "not_found_error",
+        "too_many_requests" => "too_many_requests_error",
+        _ => "server_error",
     }
 }
 

@@ -108,6 +108,14 @@ pub struct CreateResponseBody {
 impl CreateResponseBody {
     /// Validate the documented field constraints.
     pub fn validate(&self) -> Result<(), ProtocolError> {
+        if let Some(model) = &self.model
+            && model.trim().is_empty()
+        {
+            return Err(ProtocolError::invalid(
+                Some("model"),
+                "model must not be empty",
+            ));
+        }
         if let Some(temperature) = self.temperature
             && !(0.0..=2.0).contains(&temperature)
         {

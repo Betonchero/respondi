@@ -58,8 +58,7 @@ impl UpstreamError {
         match self {
             Self::InvalidRequest { .. } | Self::Unsupported(_) => 400,
             Self::Status { status, .. } => match status {
-                429 => 429,
-                404 => 404,
+                401 | 403 | 404 | 429 => *status,
                 400..=499 => 400,
                 _ => 500,
             },
@@ -72,11 +71,16 @@ impl UpstreamError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidRequest { .. } | Self::Unsupported(_) => "invalid_request",
-            Self::Status { status, .. } => match status {
-                429 => "too_many_requests",
+            Self::Status { status, code, .. } => match status {
+                401 => "authentication_error",
+                403 => "permission_denied",
                 404 => "not_found",
+                429 => "too_many_requests",
                 400..=499 => "invalid_request",
-                _ => "server_error",
+                _ => match code.as_deref() {
+                    Some("model_error") => "model_error",
+                    _ => "server_error",
+                },
             },
             Self::Timeout => "timeout",
             Self::Network(_) | Self::Protocol(_) => "server_error",
@@ -118,4 +122,66 @@ pub enum ConvertError {
     /// The request or response violated the protocol.
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(status: u16) -> UpstreamError {
+        UpstreamError::Status {
+            status,
+            code: None,
+            message: String::new(),
+            param: None,
+        }
+    }
+
+    #[test]
+    fn maps_upstream_statuses_to_documented_errors() {
+        let cases = [
+            (400, 400, "invalid_request"),
+            (401, 401, "authentication_error"),
+            (403, 403, "permission_denied"),
+            (404, 404, "not_found"),
+            (422, 400, "invalid_request"),
+            (429, 429, "too_many_requests"),
+            (500, 500, "server_error"),
+            (503, 500, "server_error"),
+        ];
+
+        for (upstream, http, code) in cases {
+            let error = status(upstream);
+            assert_eq!(error.http_status(), http, "status {upstream}");
+            assert_eq!(error.code(), code, "status {upstream}");
+        }
+    }
+
+    #[test]
+    fn maps_transport_failures_to_server_errors() {
+        assert_eq!(UpstreamError::Timeout.http_status(), 504);
+        assert_eq!(UpstreamError::Timeout.code(), "timeout");
+        assert_eq!(UpstreamError::Network("boom".to_owned()).http_status(), 502);
+        assert_eq!(
+            UpstreamError::Network("boom".to_owned()).code(),
+            "server_error"
+        );
+        assert_eq!(UpstreamError::Protocol("bad".to_owned()).http_status(), 502);
+        assert_eq!(
+            UpstreamError::Protocol("bad".to_owned()).code(),
+            "server_error"
+        );
+    }
+
+    #[test]
+    fn preserves_model_errors_from_5xx_responses() {
+        let error = UpstreamError::Status {
+            status: 500,
+            code: Some("model_error".to_owned()),
+            message: "model failed".to_owned(),
+            param: None,
+        };
+        assert_eq!(error.http_status(), 500);
+        assert_eq!(error.code(), "model_error");
+    }
 }

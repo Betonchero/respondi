@@ -47,8 +47,13 @@ curl http://127.0.0.1:18080/v1/responses \
   -d '{"model":"gpt-4o-mini","input":"Say hello in exactly three words."}'
 ```
 
-v0 forwards non-streaming requests to an OpenAI Chat Completions upstream.
-Streaming SSE, response storage, and the compaction endpoint are planned.
+v0 forwards requests to an OpenAI Chat Completions upstream and supports both
+JSON responses and streaming SSE (`"stream": true`).
+
+Response storage is not implemented yet, so `previous_response_id` returns
+`previous_response_not_found`, and `POST /v1/responses/compact` returns
+`not_implemented`. `store` is accepted for schema compatibility but responses
+are not persisted. WebSocket transport and `/responses/compact` are deferred.
 
 ## Configuration
 
@@ -67,6 +72,7 @@ Secrets use `env:NAME` values so they stay out of the file:
 bind = "127.0.0.1:8080"
 # api_key = "env:RESPONDI_API_KEY"
 max_body_bytes = 16777216
+max_concurrent_requests = 64
 
 [upstream]
 kind = "openai-chat"
@@ -75,11 +81,20 @@ api_key = "env:OPENAI_API_KEY"
 default_model = "gpt-4o-mini"
 max_tokens_field = "max_completion_tokens"
 timeout_secs = 120
+connect_timeout_secs = 10
+retry_attempts = 2
+retry_backoff_ms = 250
 
 [logging]
 level = "info"
 format = "text" # or "json"
 ```
+
+Requests must use `application/json` (or a `+json` media type). Transient
+upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
+with linear backoff. Requests beyond `max_concurrent_requests` receive a
+`too_many_requests` error. Each request gets an `x-request-id` response header,
+and completion logs include the status and latency.
 
 ## Docker
 

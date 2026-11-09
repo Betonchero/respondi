@@ -286,6 +286,28 @@ async fn assembles_a_failed_response_after_an_upstream_error() {
 }
 
 #[tokio::test]
+async fn maps_stream_errors_to_the_matching_type() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Err(UpstreamError::Status {
+            status: 429,
+            code: Some("rate_limit".to_owned()),
+            message: "slow down".to_owned(),
+            param: None,
+        }),
+    ])
+    .await;
+
+    match &events[events.len() - 2] {
+        StreamingEvent::Error { error, .. } => {
+            assert_eq!(error.type_, "too_many_requests_error");
+            assert_eq!(error.code.as_deref(), Some("too_many_requests"));
+        }
+        other => panic!("expected error event, got {}", other.event_type()),
+    }
+}
+
+#[tokio::test]
 async fn assembles_a_terminal_event_when_the_upstream_ends_without_finish() {
     let events = collect(vec![Ok(Event::Start), Ok(Event::TextDelta("x".to_owned()))]).await;
 

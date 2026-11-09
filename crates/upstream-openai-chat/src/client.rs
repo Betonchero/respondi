@@ -18,6 +18,7 @@ impl OpenAiChat {
     /// Build a client from configuration.
     pub fn new(config: Config) -> Result<Self, UpstreamError> {
         let client = reqwest::Client::builder()
+            .connect_timeout(config.connect_timeout)
             .timeout(config.timeout)
             .build()
             .map_err(|error| UpstreamError::Network(error.to_string()))?;
@@ -27,6 +28,50 @@ impl OpenAiChat {
     /// The configuration this client was built with.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    async fn send_with_retry<F>(&self, mut build: F) -> Result<reqwest::Response, UpstreamError>
+    where
+        F: FnMut() -> reqwest::RequestBuilder,
+    {
+        let attempts = self.config.retry_attempts.saturating_add(1);
+        let mut last_error = None;
+
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                let backoff = self.config.retry_backoff.saturating_mul(attempt);
+                if !backoff.is_zero() {
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+
+            match build().send().await {
+                Ok(response) => {
+                    if attempt + 1 < attempts && is_retryable_status(response.status().as_u16()) {
+                        last_error = Some(UpstreamError::Status {
+                            status: response.status().as_u16(),
+                            code: None,
+                            message: format!("upstream returned status {}", response.status()),
+                            param: None,
+                        });
+                        continue;
+                    }
+                    return Ok(response);
+                }
+                Err(error) => {
+                    let mapped = map_reqwest_error(error);
+                    if attempt + 1 < attempts && is_retryable_error(&mapped) {
+                        last_error = Some(mapped);
+                        continue;
+                    }
+                    return Err(mapped);
+                }
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| {
+            UpstreamError::Network("upstream retry attempts were exhausted".to_owned())
+        }))
     }
 }
 
@@ -47,12 +92,16 @@ impl Upstream for OpenAiChat {
             "{}/chat/completions",
             self.config.base_url.trim_end_matches('/')
         );
-        let mut builder = self.client.post(url).json(&payload);
-        if let Some(api_key) = &self.config.api_key {
-            builder = builder.bearer_auth(api_key);
-        }
+        let response = self
+            .send_with_retry(|| {
+                let mut builder = self.client.post(&url).json(&payload);
+                if let Some(api_key) = &self.config.api_key {
+                    builder = builder.bearer_auth(api_key);
+                }
+                builder
+            })
+            .await?;
 
-        let response = builder.send().await.map_err(map_reqwest_error)?;
         let status = response.status();
         let bytes = response
             .bytes()
@@ -77,16 +126,20 @@ impl Upstream for OpenAiChat {
             "{}/chat/completions",
             self.config.base_url.trim_end_matches('/')
         );
-        let mut builder = self
-            .client
-            .post(url)
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .json(&payload);
-        if let Some(api_key) = &self.config.api_key {
-            builder = builder.bearer_auth(api_key);
-        }
+        let response = self
+            .send_with_retry(|| {
+                let mut builder = self
+                    .client
+                    .post(&url)
+                    .header(reqwest::header::ACCEPT, "text/event-stream")
+                    .json(&payload);
+                if let Some(api_key) = &self.config.api_key {
+                    builder = builder.bearer_auth(api_key);
+                }
+                builder
+            })
+            .await?;
 
-        let response = builder.send().await.map_err(map_reqwest_error)?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response
@@ -112,4 +165,12 @@ pub(crate) fn map_reqwest_error(error: reqwest::Error) -> UpstreamError {
     } else {
         UpstreamError::Network(error.to_string())
     }
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
+fn is_retryable_error(error: &UpstreamError) -> bool {
+    matches!(error, UpstreamError::Timeout | UpstreamError::Network(_))
 }

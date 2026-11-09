@@ -415,6 +415,37 @@ fn terminal_guard_rejects_a_stream_without_terminal_event() {
 }
 
 #[test]
+fn rejects_unknown_enum_values() {
+    assert!(serde_json::from_str::<CreateResponseBody>(r#"{"service_tier":"bogus"}"#).is_err());
+    assert!(serde_json::from_str::<CreateResponseBody>(r#"{"truncation":"bogus"}"#).is_err());
+    assert!(
+        serde_json::from_str::<CreateResponseBody>(r#"{"reasoning":{"effort":"bogus"}}"#).is_err()
+    );
+}
+
+#[test]
+fn request_parser_never_panics_on_arbitrary_bytes() {
+    for seed in 0..512u64 {
+        let bytes = arbitrary(seed, (seed as usize * 11) % 400);
+        if let Ok(request) = serde_json::from_slice::<CreateResponseBody>(&bytes) {
+            let _ = request.validate();
+        }
+    }
+}
+
+fn arbitrary(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state & 0xff) as u8
+        })
+        .collect()
+}
+
+#[test]
 fn sse_frames_match_the_wire_format() {
     assert_eq!(
         encode_frame("response.created", r#"{"type":"response.created"}"#),

@@ -51,6 +51,56 @@ impl ApiError {
         }
     }
 
+    /// A request whose content type is not JSON.
+    pub fn unsupported_media_type() -> Self {
+        Self {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            type_: "invalid_request_error",
+            code: "invalid_request".to_owned(),
+            message: "request content type must be application/json".to_owned(),
+            param: None,
+        }
+    }
+
+    /// The gateway is already handling as many requests as it allows.
+    pub fn too_many_requests() -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            type_: "too_many_requests_error",
+            code: "too_many_requests".to_owned(),
+            message: "the gateway is at its concurrency limit; retry later".to_owned(),
+            param: None,
+        }
+    }
+
+    /// A previous response was referenced but is not available.
+    pub fn previous_response_not_found(id: Option<&str>) -> Self {
+        let message = match id {
+            Some(id) => format!(
+                "previous response {id:?} was not found; this gateway does not implement a response store"
+            ),
+            None => "previous_response_id requires a response store".to_owned(),
+        };
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            type_: "invalid_request_error",
+            code: "previous_response_not_found".to_owned(),
+            message,
+            param: Some("previous_response_id".to_owned()),
+        }
+    }
+
+    /// A deferred feature was requested explicitly.
+    pub fn not_implemented(feature: &str) -> Self {
+        Self {
+            status: StatusCode::NOT_IMPLEMENTED,
+            type_: "invalid_request_error",
+            code: "not_implemented".to_owned(),
+            message: format!("{feature} is not implemented in this version"),
+            param: None,
+        }
+    }
+
     /// An unexpected internal failure.
     pub fn internal(message: impl Into<String>) -> Self {
         Self {
@@ -81,6 +131,7 @@ impl From<UpstreamError> for ApiError {
         let type_ = match status.as_u16() {
             400 | 422 => "invalid_request_error",
             401 => "authentication_error",
+            403 => "permission_error",
             404 => "not_found_error",
             429 => "too_many_requests_error",
             _ => "server_error",

@@ -34,6 +34,9 @@ pub struct Server {
     /// The largest accepted request body, in bytes.
     #[serde(default = "default_max_body_bytes")]
     pub max_body_bytes: usize,
+    /// The largest number of responses handled at once.
+    #[serde(default = "default_max_concurrent_requests")]
+    pub max_concurrent_requests: usize,
 }
 
 impl Default for Server {
@@ -42,6 +45,7 @@ impl Default for Server {
             bind: default_bind(),
             api_key: None,
             max_body_bytes: default_max_body_bytes(),
+            max_concurrent_requests: default_max_concurrent_requests(),
         }
     }
 }
@@ -52,6 +56,10 @@ fn default_bind() -> String {
 
 fn default_max_body_bytes() -> usize {
     16 * 1024 * 1024
+}
+
+fn default_max_concurrent_requests() -> usize {
+    64
 }
 
 /// Upstream provider settings.
@@ -75,6 +83,15 @@ pub struct Upstream {
     /// The total upstream request timeout, in seconds.
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
+    /// The connection-establishment timeout, in seconds.
+    #[serde(default = "default_connect_timeout_secs")]
+    pub connect_timeout_secs: u64,
+    /// How many times to retry a transient upstream failure.
+    #[serde(default = "default_retry_attempts")]
+    pub retry_attempts: u32,
+    /// The base delay between retries, in milliseconds.
+    #[serde(default = "default_retry_backoff_ms")]
+    pub retry_backoff_ms: u64,
 }
 
 impl Default for Upstream {
@@ -86,6 +103,9 @@ impl Default for Upstream {
             default_model: default_model(),
             max_tokens_field: default_max_tokens_field(),
             timeout_secs: default_timeout_secs(),
+            connect_timeout_secs: default_connect_timeout_secs(),
+            retry_attempts: default_retry_attempts(),
+            retry_backoff_ms: default_retry_backoff_ms(),
         }
     }
 }
@@ -94,6 +114,16 @@ impl Upstream {
     /// The configured timeout.
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_secs)
+    }
+
+    /// The configured connection timeout.
+    pub fn connect_timeout(&self) -> Duration {
+        Duration::from_secs(self.connect_timeout_secs)
+    }
+
+    /// The configured retry backoff.
+    pub fn retry_backoff(&self) -> Duration {
+        Duration::from_millis(self.retry_backoff_ms)
     }
 }
 
@@ -115,6 +145,18 @@ fn default_max_tokens_field() -> String {
 
 fn default_timeout_secs() -> u64 {
     120
+}
+
+fn default_connect_timeout_secs() -> u64 {
+    10
+}
+
+fn default_retry_attempts() -> u32 {
+    2
+}
+
+fn default_retry_backoff_ms() -> u64 {
+    250
 }
 
 /// Logging settings.
@@ -243,8 +285,12 @@ mod tests {
     fn defaults_are_loopback() {
         let config = Config::default();
         assert_eq!(config.server.bind, "127.0.0.1:8080");
+        assert_eq!(config.server.max_concurrent_requests, 64);
         assert_eq!(config.upstream.kind, "openai-chat");
         assert_eq!(config.upstream.default_model, "gpt-4o-mini");
+        assert_eq!(config.upstream.connect_timeout_secs, 10);
+        assert_eq!(config.upstream.retry_attempts, 2);
+        assert_eq!(config.upstream.retry_backoff_ms, 250);
         assert_eq!(config.logging.level, "info");
         assert_eq!(config.logging.format, "text");
     }

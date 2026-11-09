@@ -1,10 +1,12 @@
 //! HTTP routes.
 
+use std::time::Instant;
+
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderValue, Request, header};
+use axum::http::{HeaderMap, HeaderValue, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -21,12 +23,16 @@ use crate::state::AppState;
 pub fn router(state: AppState) -> Router {
     let responses = Router::new()
         .route("/v1/responses", post(create_response))
+        .route("/v1/responses/compact", post(compact_response))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     Router::new()
         .route("/healthz", get(healthz))
         .merge(responses)
-        .layer(middleware::from_fn(with_request_id))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            with_request_context,
+        ))
         .with_state(state)
 }
 
@@ -34,7 +40,19 @@ async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
-async fn create_response(State(state): State<AppState>, body: Body) -> Result<Response, ApiError> {
+async fn compact_response() -> ApiError {
+    ApiError::not_implemented("response compaction")
+}
+
+async fn create_response(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    if !is_json_content_type(&headers) {
+        return Err(ApiError::unsupported_media_type());
+    }
+
     let limit = state.max_body_bytes();
     let bytes = axum::body::to_bytes(body, limit)
         .await
@@ -43,17 +61,42 @@ async fn create_response(State(state): State<AppState>, body: Body) -> Result<Re
     let request: CreateResponseBody = serde_json::from_slice(&bytes)?;
     request.validate()?;
 
+    if request.previous_response_id.is_some() {
+        return Err(ApiError::previous_response_not_found(
+            request.previous_response_id.as_deref(),
+        ));
+    }
+    if request.model.is_none() && state.upstream().default_model().is_empty() {
+        return Err(ApiError::invalid(
+            Some("model"),
+            "model is required when the upstream has no default_model",
+        ));
+    }
+
     let ir_request = convert::request_from_protocol(&request);
+    let permit = state
+        .try_acquire()
+        .ok_or_else(ApiError::too_many_requests)?;
+
     if ir_request.stream {
-        let events = state.upstream().stream(ir_request).await?;
+        state.metrics().record_stream();
+        let events = match state.upstream().stream(ir_request).await {
+            Ok(events) => events,
+            Err(error) => {
+                state.metrics().record_upstream_error();
+                return Err(error.into());
+            }
+        };
         let id = ids::response_id();
         let created_at = respondi_protocol::now_unix();
         let model = request
             .model
             .clone()
             .unwrap_or_else(|| state.upstream().default_model().to_owned());
-        let frames = assemble::assemble(events, id, model, created_at, request)
-            .map(|event| encode_event(&event).map_err(std::io::Error::other));
+        let frames = assemble::assemble(events, id, model, created_at, request).map(move |event| {
+            let _permit = &permit;
+            encode_event(&event).map_err(std::io::Error::other)
+        });
 
         return Response::builder()
             .header(header::CONTENT_TYPE, "text/event-stream")
@@ -63,13 +106,37 @@ async fn create_response(State(state): State<AppState>, body: Body) -> Result<Re
             .map_err(|error| ApiError::internal(error.to_string()));
     }
 
-    let response = state.upstream().complete(ir_request).await?;
+    let _permit = permit;
+    let response = match state.upstream().complete(ir_request).await {
+        Ok(response) => response,
+        Err(error) => {
+            state.metrics().record_upstream_error();
+            return Err(error.into());
+        }
+    };
 
     let id = ids::response_id();
     let created_at = respondi_protocol::now_unix();
     let resource = convert::response_to_protocol(&response, &request, id, created_at);
 
     Ok(Json::<ResponseResource>(resource).into_response())
+}
+
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Some(value) = headers.get(header::CONTENT_TYPE) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    let media_type = value
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+
+    media_type == "application/json" || media_type.ends_with("+json")
 }
 
 async fn require_auth(
@@ -91,7 +158,12 @@ async fn require_auth(
     Ok(next.run(request).await)
 }
 
-async fn with_request_id(request: Request<Body>, next: Next) -> Response {
+async fn with_request_context(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let started = Instant::now();
     let id = request
         .headers()
         .get("x-request-id")
@@ -109,7 +181,18 @@ async fn with_request_id(request: Request<Body>, next: Next) -> Response {
         path = %path,
     );
 
-    let mut response = next.run(request).instrument(span).await;
+    let mut response = next.run(request).instrument(span.clone()).await;
+    let elapsed = started.elapsed();
+    let status = response.status();
+    state.metrics().record_request(status.as_u16(), elapsed);
+
+    tracing::info!(
+        parent: &span,
+        status = status.as_u16(),
+        duration_ms = elapsed.as_millis() as u64,
+        "request completed"
+    );
+
     if let Ok(value) = HeaderValue::from_str(&id) {
         response.headers_mut().insert("x-request-id", value);
     }
@@ -228,6 +311,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_non_json_content_types() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "text/plain")
+            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_content_types() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
     async fn rejects_invalid_json() {
         let request = Request::builder()
             .method("POST")
@@ -259,12 +371,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_previous_response_id_explicitly() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "input": "hello",
+                    "previous_response_id": "resp_missing",
+                })
+                .to_string(),
+            ))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "previous_response_not_found");
+        assert_eq!(body["error"]["param"], "previous_response_id");
+    }
+
+    #[tokio::test]
+    async fn reports_compaction_as_not_implemented() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses/compact")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body["error"]["code"], "not_implemented");
+    }
+
+    #[tokio::test]
+    async fn rejects_requests_when_saturated() {
+        let state = AppState::new(
+            Arc::new(MockUpstream {
+                result: Ok(completed()),
+            }),
+            None,
+        )
+        .with_max_concurrent_requests(1);
+        let permit = state.try_acquire().expect("permit");
+        let app = router(state);
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "model": "gpt-test", "input": "hello" }).to_string(),
+            ))
+            .expect("request");
+
+        let (status, body, _) = send(app, request).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body["error"]["code"], "too_many_requests");
+        drop(permit);
+    }
+
+    #[tokio::test]
     async fn maps_upstream_errors() {
         let request = Request::builder()
             .method("POST")
             .uri("/v1/responses")
             .header("content-type", "application/json")
-            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .body(Body::from(
+                json!({ "model": "gpt-test", "input": "hello" }).to_string(),
+            ))
             .expect("request");
 
         let (status, body, _) = send(
@@ -305,10 +483,40 @@ mod tests {
             .uri("/v1/responses")
             .header("content-type", "application/json")
             .header("authorization", "Bearer client-key")
-            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .body(Body::from(
+                json!({ "model": "gpt-test", "input": "hello" }).to_string(),
+            ))
             .expect("request");
 
         let (status, _, _) = send(app, request).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn records_metrics() {
+        let state = AppState::new(
+            Arc::new(MockUpstream {
+                result: Ok(completed()),
+            }),
+            None,
+        );
+        let metrics = state.metrics().clone();
+        let app = router(state);
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "model": "gpt-test", "input": "hello" }).to_string(),
+            ))
+            .expect("request");
+
+        let (status, _, _) = send(app, request).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.requests_total, 1);
+        assert_eq!(snapshot.requests_failed, 0);
     }
 }

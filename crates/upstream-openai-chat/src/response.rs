@@ -1,7 +1,7 @@
 //! Decoding Chat Completions payloads into neutral responses.
 
 use respondi_core::UpstreamError;
-use respondi_ir::{Finish, Item, Message, Part, Response, Role, ToolCall, Usage};
+use respondi_ir::{Finish, Item, Message, Part, Reasoning, Response, Role, ToolCall, Usage};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -23,7 +23,14 @@ struct ChatChoice {
 struct ChatResponseMessage {
     content: Option<String>,
     refusal: Option<String>,
+    reasoning: Option<String>,
+    reasoning_details: Option<Vec<ChatReasoningDetail>>,
     tool_calls: Option<Vec<ChatResponseToolCall>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatReasoningDetail {
+    text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +90,15 @@ pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamEr
         .ok_or_else(|| UpstreamError::Protocol("upstream returned no choices".to_owned()))?;
 
     let mut items = Vec::new();
+    if let Some(text) = reasoning_text(&choice.message) {
+        items.push(Item::Reasoning(Reasoning {
+            id: None,
+            content: vec![text],
+            summary: Vec::new(),
+            encrypted_content: None,
+        }));
+    }
+
     let mut parts = Vec::new();
     if let Some(content) = choice.message.content
         && !content.is_empty()
@@ -159,6 +175,26 @@ pub fn decode_error(status: u16, bytes: &[u8]) -> UpstreamError {
         message: truncate(message, 1024),
         param,
     }
+}
+
+fn reasoning_text(message: &ChatResponseMessage) -> Option<String> {
+    if let Some(text) = message
+        .reasoning
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        return Some(text.to_owned());
+    }
+
+    let details = message.reasoning_details.as_ref()?;
+    let text = details
+        .iter()
+        .filter_map(|detail| detail.text.as_deref())
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    (!text.is_empty()).then_some(text)
 }
 
 fn finish_from_reason(reason: Option<&str>) -> Finish {

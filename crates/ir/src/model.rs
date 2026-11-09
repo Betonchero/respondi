@@ -100,6 +100,8 @@ pub struct ToolOutput {
 pub struct Reasoning {
     /// The provider-independent item ID, when known.
     pub id: Option<String>,
+    /// The raw reasoning text, when the provider exposes it.
+    pub content: Vec<String>,
     /// The reasoning summary text.
     pub summary: Vec<String>,
     /// An encrypted representation of the reasoning.

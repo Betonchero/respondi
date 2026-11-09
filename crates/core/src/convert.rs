@@ -120,6 +120,7 @@ fn item_param_to_ir(item: &ItemParam) -> Item {
         ItemParam::ItemReference(reference) => Item::ItemReference(reference.id.clone()),
         ItemParam::Reasoning(reasoning) => Item::Reasoning(Reasoning {
             id: reasoning.id.clone(),
+            content: Vec::new(),
             summary: reasoning
                 .summary
                 .iter()
@@ -322,7 +323,13 @@ fn item_to_field(item: &Item) -> ItemField {
                 .id
                 .clone()
                 .unwrap_or_else(crate::ids::reasoning_id),
-            content: None,
+            content: (!reasoning.content.is_empty()).then(|| {
+                reasoning
+                    .content
+                    .iter()
+                    .map(|text| ContentPart::ReasoningText { text: text.clone() })
+                    .collect()
+            }),
             summary: reasoning
                 .summary
                 .iter()

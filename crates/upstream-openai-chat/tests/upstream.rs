@@ -225,6 +225,57 @@ fn decodes_text_tool_calls_usage_and_finish() {
 }
 
 #[test]
+fn decodes_reasoning_content() {
+    let payload = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "four",
+                "reasoning": "The user asked for the number."
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+    assert_eq!(decoded.items.len(), 2);
+    match &decoded.items[0] {
+        Item::Reasoning(reasoning) => {
+            assert_eq!(reasoning.content, vec!["The user asked for the number."]);
+            assert!(reasoning.summary.is_empty());
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+    assert!(matches!(&decoded.items[1], Item::Message(_)));
+}
+
+#[test]
+fn decodes_reasoning_details_as_a_fallback() {
+    let payload = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "four",
+                "reasoning": null,
+                "reasoning_details": [
+                    {"type": "reasoning.text", "text": "First step."},
+                    {"type": "reasoning.text", "text": "Second step."}
+                ]
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+    match &decoded.items[0] {
+        Item::Reasoning(reasoning) => {
+            assert_eq!(reasoning.content, vec!["First step.\n\nSecond step."]);
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[test]
 fn maps_finish_reasons() {
     for (reason, expected) in [
         ("stop", Finish::Stop),

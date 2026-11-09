@@ -3,13 +3,15 @@
 > Esperanto for *"to answer"*.
 
 `respondi` is a small, local, OpenResponses-compatible gateway written in
-Rust. Clients speak only OpenResponses (`POST /v1/responses`, JSON and SSE);
-`respondi` translates to upstream providers such as OpenAI Chat Completions.
+Rust. It is designed to expose a single client contract — OpenResponses
+(`POST /v1/responses`, JSON and SSE) — and translate requests to upstream
+providers such as OpenAI Chat Completions. Provider-specific dialects stay
+behind the adapter layer, so clients never speak Chat Completions, Anthropic
+Messages, or Gemini `generateContent` directly.
 
-**Status:** Phase 0 (bootstrap). The server currently exposes `/healthz`;
-the OpenResponses endpoint lands in Phase 2.
+## Build
 
-## Build and test
+Requires a stable Rust toolchain (edition 2024, MSRV 1.85).
 
 ```sh
 cargo build
@@ -21,26 +23,51 @@ cargo fmt --all -- --check
 ## Run
 
 ```sh
-cp respondi.example.toml respondi.toml
 cargo run -p respondi-server
 ```
 
-Or with a one-off bind override:
+Or override the bind address:
 
 ```sh
 RESPONDI_BIND=127.0.0.1:18080 cargo run -p respondi-server
+```
+
+The server exposes a health endpoint:
+
+```sh
 curl http://127.0.0.1:18080/healthz
 # {"status":"ok"}
 ```
 
-Configuration is TOML with environment overrides:
+## Configuration
+
+Configuration is TOML, read from `respondi.toml` in the working directory by
+default. Environment variables override the file:
 
 | Variable | Overrides |
 |---|---|
 | `RESPONDI_BIND` | `server.bind` |
 | `RUST_LOG` | `logging.level` |
 
-Secrets use `env:NAME` values, for example `api_key = "env:OPENAI_API_KEY"`.
+Secrets use `env:NAME` values so they stay out of the file:
+
+```toml
+[server]
+bind = "127.0.0.1:8080"
+# api_key = "env:RESPONDI_API_KEY"
+
+[upstream]
+kind = "openai-chat"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+default_model = "gpt-4o-mini"
+max_tokens_field = "max_completion_tokens"
+timeout_secs = 120
+
+[logging]
+level = "info"
+format = "text" # or "json"
+```
 
 ## Docker
 
@@ -53,24 +80,11 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   respondi:local
 ```
 
-Compose (rootless-friendly, read-only rootfs, port bound to loopback):
+Compose runs the same image with a read-only root filesystem, dropped
+capabilities, and the port bound to loopback:
 
 ```sh
-cp respondi.example.toml respondi.toml
 OPENAI_API_KEY=... docker compose -f docker/compose.yaml up --build
-```
-
-## Compliance
-
-Once `POST /v1/responses` exists, run the official suite from the cloned
-spec:
-
-```sh
-cd ../openresponses
-bun run test:compliance \
-  --base-url http://127.0.0.1:8080/v1 \
-  --api-key test \
-  --filter basic-response,streaming-response
 ```
 
 ## License

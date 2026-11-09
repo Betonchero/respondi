@@ -23,6 +23,7 @@ struct ChatChoice {
 struct ChatResponseMessage {
     content: Option<String>,
     refusal: Option<String>,
+    reasoning_content: Option<String>,
     reasoning: Option<String>,
     reasoning_details: Option<Vec<ChatReasoningDetail>>,
     tool_calls: Option<Vec<ChatResponseToolCall>>,
@@ -178,6 +179,15 @@ pub fn decode_error(status: u16, bytes: &[u8]) -> UpstreamError {
 }
 
 fn reasoning_text(message: &ChatResponseMessage) -> Option<String> {
+    // `reasoning_content` is the de facto Chat Completions field; OpenRouter
+    // instead backports the Responses-style `reasoning` fields.
+    if let Some(text) = message
+        .reasoning_content
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        return Some(text.to_owned());
+    }
     if let Some(text) = message
         .reasoning
         .as_deref()

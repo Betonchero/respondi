@@ -225,7 +225,55 @@ fn decodes_text_tool_calls_usage_and_finish() {
 }
 
 #[test]
-fn decodes_reasoning_content() {
+fn decodes_reasoning_content_from_nim_style_responses() {
+    let payload = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "Hello there friend.",
+                "reasoning_content": "Thinking Process: pick three words."
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+    match &decoded.items[0] {
+        Item::Reasoning(reasoning) => {
+            assert_eq!(
+                reasoning.content,
+                vec!["Thinking Process: pick three words."]
+            );
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+    assert!(matches!(&decoded.items[1], Item::Message(_)));
+}
+
+#[test]
+fn reasoning_content_takes_precedence_over_openrouter_fields() {
+    let payload = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "four",
+                "reasoning_content": "de facto",
+                "reasoning": "openrouter",
+                "reasoning_details": [{"type": "reasoning.text", "text": "details"}]
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+    match &decoded.items[0] {
+        Item::Reasoning(reasoning) => assert_eq!(reasoning.content, vec!["de facto"]),
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[test]
+fn decodes_openrouter_reasoning_field() {
     let payload = json!({
         "choices": [{
             "message": {

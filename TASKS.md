@@ -18,23 +18,24 @@ Conventions:
 **Goal:** an empty but real workspace that builds, tests, lints, and ships a
 container.
 
-- [ ] Create workspace `Cargo.toml` with members:
+- [x] Create workspace `Cargo.toml` with members:
       `crates/protocol`, `crates/ir`, `crates/core`,
       `crates/upstream-openai-chat`, `crates/server`.
-- [ ] Add `rust-toolchain.toml` (stable, edition 2024, MSRV documented).
-- [ ] Add `rustfmt.toml`, `.gitignore`, `.dockerignore`, `deny.toml`.
-- [ ] Create crate skeletons with `lib.rs` / `main.rs` and a smoke test each.
-- [ ] Add `respondi-server` binary that starts, logs, and serves `/healthz`.
-- [ ] Add `respondi.example.toml` with the final config shape.
-- [ ] Add `README.md` with build/run/test quickstart.
-- [ ] Add `LICENSE` (MIT or Apache-2.0; pick one).
-- [ ] CI: fmt, clippy, test, deny.
-- [ ] CI: build the Docker image (smoke).
-- [ ] Add `docker/Dockerfile` (builder only for now).
-- [ ] Add `docker/compose.yaml` skeleton.
+- [x] Add `rust-toolchain.toml` (stable, edition 2024, MSRV documented).
+- [x] Add `rustfmt.toml`, `.gitignore`, `.dockerignore`, `deny.toml`.
+- [x] Create crate skeletons with `lib.rs` / `main.rs` and a smoke test each.
+- [x] Add `respondi-server` binary that starts, logs, and serves `/healthz`.
+- [x] Add `respondi.example.toml` with the final config shape.
+- [x] Add `README.md` with build/run/test quickstart.
+- [x] Add `LICENSE` (MIT).
+- [x] CI: fmt, clippy, test, deny.
+- [x] CI: build the Docker image (smoke).
+- [x] Add `docker/Dockerfile` (multi-stage musl + distroless).
+- [x] Add `docker/compose.yaml` (rootless-friendly, read-only).
 
 **Acceptance:** `cargo test` passes; `docker build` produces an image that
-serves `/healthz`.
+serves `/healthz`. **Done:** image is ~5.7 MB, runs as `nonroot:nonroot`,
+serves `/healthz` with a read-only rootfs and dropped capabilities.
 
 ---
 

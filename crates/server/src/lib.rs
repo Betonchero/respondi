@@ -3,11 +3,15 @@
 //! OpenResponses-compatible local gateway.
 
 pub mod config;
+pub mod error;
 pub mod routes;
+pub mod state;
 
 use axum::Router;
 
+pub use state::AppState;
+
 /// Build the application router.
-pub fn app() -> Router {
-    routes::router()
+pub fn app(state: AppState) -> Router {
+    routes::router(state)
 }

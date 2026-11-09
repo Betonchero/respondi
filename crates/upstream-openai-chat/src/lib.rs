@@ -6,6 +6,14 @@
 //! and streams into neutral responses and events, and maps upstream errors
 //! into OpenResponses errors.
 
+pub mod client;
+pub mod config;
+pub mod request;
+pub mod response;
+
+pub use client::OpenAiChat;
+pub use config::{Config, MaxTokensField};
+
 /// The upstream format name used in configuration.
 pub const FORMAT: &str = "openai-chat";
 

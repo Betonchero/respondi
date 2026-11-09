@@ -6,15 +6,13 @@
 //! provider means adding a crate that implements the upstream trait and a
 //! config entry.
 
+pub mod convert;
+pub mod error;
+pub mod ids;
+pub mod upstream;
+
+pub use error::{ConvertError, UpstreamError};
+pub use upstream::{EventStream, Upstream};
+
 /// The core format revision, bumped when the trait surface changes.
 pub const CORE_VERSION: u32 = 1;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn core_version_is_set() {
-        assert_eq!(CORE_VERSION, 1);
-    }
-}

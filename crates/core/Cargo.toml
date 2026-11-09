@@ -13,4 +13,6 @@ async-trait.workspace = true
 futures-util.workspace = true
 respondi-ir = { path = "../ir" }
 respondi-protocol = { path = "../protocol" }
+serde_json.workspace = true
 thiserror.workspace = true
+uuid.workspace = true

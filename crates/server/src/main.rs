@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use respondi_server::AppState;
 use respondi_server::app;
 use respondi_server::config::{self, Config};
 use tracing_subscriber::EnvFilter;
@@ -24,10 +25,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = config::load(path.as_deref())?;
     init_tracing(&config);
 
+    let state = AppState::from_config(&config)?;
     let listener = tokio::net::TcpListener::bind(&config.server.bind).await?;
     tracing::info!(bind = %config.server.bind, "respondi listening");
 
-    axum::serve(listener, app())
+    axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown())
         .await?;
 

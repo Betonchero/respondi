@@ -1,0 +1,180 @@
+//! Decoding Chat Completions payloads into neutral responses.
+
+use respondi_core::UpstreamError;
+use respondi_ir::{Finish, Item, Message, Part, Response, Role, ToolCall, Usage};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct ChatResponse {
+    id: Option<String>,
+    model: Option<String>,
+    #[serde(default)]
+    choices: Vec<ChatChoice>,
+    usage: Option<ChatUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatChoice {
+    message: ChatResponseMessage,
+    finish_reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatResponseMessage {
+    content: Option<String>,
+    refusal: Option<String>,
+    tool_calls: Option<Vec<ChatResponseToolCall>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatResponseToolCall {
+    id: String,
+    function: ChatResponseFunction,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatResponseFunction {
+    name: String,
+    #[serde(default)]
+    arguments: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatUsage {
+    prompt_tokens: Option<i64>,
+    completion_tokens: Option<i64>,
+    total_tokens: Option<i64>,
+    prompt_tokens_details: Option<PromptTokensDetails>,
+    completion_tokens_details: Option<CompletionTokensDetails>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PromptTokensDetails {
+    cached_tokens: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompletionTokensDetails {
+    reasoning_tokens: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ErrorEnvelope {
+    error: Option<ErrorBody>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ErrorBody {
+    message: Option<String>,
+    code: Option<String>,
+    param: Option<String>,
+}
+
+/// Decode a successful Chat Completions response.
+pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamError> {
+    let payload: ChatResponse = serde_json::from_slice(bytes).map_err(|error| {
+        UpstreamError::Protocol(format!("invalid chat completion response: {error}"))
+    })?;
+
+    let choice = payload
+        .choices
+        .into_iter()
+        .next()
+        .ok_or_else(|| UpstreamError::Protocol("upstream returned no choices".to_owned()))?;
+
+    let mut items = Vec::new();
+    let mut parts = Vec::new();
+    if let Some(content) = choice.message.content
+        && !content.is_empty()
+    {
+        parts.push(Part::Text(content));
+    }
+    if let Some(refusal) = choice.message.refusal
+        && !refusal.is_empty()
+    {
+        parts.push(Part::Refusal(refusal));
+    }
+    if !parts.is_empty() {
+        items.push(Item::Message(Message {
+            role: Role::Assistant,
+            parts,
+            phase: None,
+        }));
+    }
+    if let Some(tool_calls) = choice.message.tool_calls {
+        for call in tool_calls {
+            items.push(Item::ToolCall(ToolCall {
+                id: None,
+                call_id: call.id,
+                name: call.function.name,
+                arguments: call.function.arguments,
+            }));
+        }
+    }
+
+    let finish = finish_from_reason(choice.finish_reason.as_deref());
+    let usage = payload.usage.map(|usage| Usage {
+        input_tokens: usage.prompt_tokens.unwrap_or_default(),
+        output_tokens: usage.completion_tokens.unwrap_or_default(),
+        total_tokens: usage.total_tokens.unwrap_or_default(),
+        cached_tokens: usage
+            .prompt_tokens_details
+            .and_then(|details| details.cached_tokens)
+            .unwrap_or_default(),
+        reasoning_tokens: usage
+            .completion_tokens_details
+            .and_then(|details| details.reasoning_tokens)
+            .unwrap_or_default(),
+    });
+
+    Ok(Response {
+        id: payload.id,
+        model: payload.model.unwrap_or_else(|| fallback_model.to_owned()),
+        items,
+        finish,
+        usage,
+    })
+}
+
+/// Decode a non-success upstream response into a structured error.
+pub fn decode_error(status: u16, bytes: &[u8]) -> UpstreamError {
+    let parsed = serde_json::from_slice::<ErrorEnvelope>(bytes)
+        .ok()
+        .and_then(|envelope| envelope.error);
+
+    let (message, code, param) = match parsed {
+        Some(error) => (
+            error
+                .message
+                .unwrap_or_else(|| format!("upstream returned status {status}")),
+            error.code,
+            error.param,
+        ),
+        None => (format!("upstream returned status {status}"), None, None),
+    };
+
+    UpstreamError::Status {
+        status,
+        code,
+        message: truncate(message, 1024),
+        param,
+    }
+}
+
+fn finish_from_reason(reason: Option<&str>) -> Finish {
+    match reason {
+        Some("stop") | None => Finish::Stop,
+        Some("length") => Finish::Length,
+        Some("content_filter") => Finish::ContentFilter,
+        Some("tool_calls") | Some("function_call") => Finish::ToolCalls,
+        Some(other) => Finish::Other(other.to_owned()),
+    }
+}
+
+fn truncate(mut message: String, limit: usize) -> String {
+    if message.len() > limit {
+        message.truncate(limit);
+        message.push('…');
+    }
+    message
+}

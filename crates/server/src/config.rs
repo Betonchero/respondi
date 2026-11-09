@@ -1,6 +1,7 @@
 //! Configuration: TOML file plus environment overrides.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -13,6 +14,9 @@ pub struct Config {
     /// HTTP server settings.
     #[serde(default)]
     pub server: Server,
+    /// Upstream provider settings.
+    #[serde(default)]
+    pub upstream: Upstream,
     /// Logging settings.
     #[serde(default)]
     pub logging: Logging,
@@ -24,18 +28,93 @@ pub struct Server {
     /// Address to bind, such as `127.0.0.1:8080`.
     #[serde(default = "default_bind")]
     pub bind: String,
+    /// Optional client key. When set, clients must send it as a bearer token.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// The largest accepted request body, in bytes.
+    #[serde(default = "default_max_body_bytes")]
+    pub max_body_bytes: usize,
 }
 
 impl Default for Server {
     fn default() -> Self {
         Self {
             bind: default_bind(),
+            api_key: None,
+            max_body_bytes: default_max_body_bytes(),
         }
     }
 }
 
 fn default_bind() -> String {
     "127.0.0.1:8080".to_owned()
+}
+
+fn default_max_body_bytes() -> usize {
+    16 * 1024 * 1024
+}
+
+/// Upstream provider settings.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Upstream {
+    /// The adapter to use. v0 supports only `openai-chat`.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// The provider's API base URL.
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    /// The provider API key, or `env:NAME`.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// The model used when a request omits one.
+    #[serde(default = "default_model")]
+    pub default_model: String,
+    /// Which request field caps output tokens.
+    #[serde(default = "default_max_tokens_field")]
+    pub max_tokens_field: String,
+    /// The total upstream request timeout, in seconds.
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+impl Default for Upstream {
+    fn default() -> Self {
+        Self {
+            kind: default_kind(),
+            base_url: default_base_url(),
+            api_key: None,
+            default_model: default_model(),
+            max_tokens_field: default_max_tokens_field(),
+            timeout_secs: default_timeout_secs(),
+        }
+    }
+}
+
+impl Upstream {
+    /// The configured timeout.
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs)
+    }
+}
+
+fn default_kind() -> String {
+    "openai-chat".to_owned()
+}
+
+fn default_base_url() -> String {
+    "https://api.openai.com/v1".to_owned()
+}
+
+fn default_model() -> String {
+    "gpt-4o-mini".to_owned()
+}
+
+fn default_max_tokens_field() -> String {
+    "max_completion_tokens".to_owned()
+}
+
+fn default_timeout_secs() -> u64 {
+    120
 }
 
 /// Logging settings.
@@ -85,12 +164,27 @@ pub enum ConfigError {
         /// The underlying TOML error.
         source: toml::de::Error,
     },
+    /// A secret referenced an environment variable that is not set.
+    #[error("environment variable {name} referenced by a secret is not set")]
+    Secret {
+        /// The variable name.
+        name: String,
+    },
+    /// A configured value is not valid.
+    #[error("invalid configuration for {field}: {message}")]
+    Invalid {
+        /// The offending field.
+        field: String,
+        /// A human-readable explanation.
+        message: String,
+    },
 }
 
 /// Load configuration from `path`, or defaults when it is `None`.
 ///
 /// `RESPONDI_BIND` overrides `server.bind`; `RUST_LOG` overrides
-/// `logging.level`.
+/// `logging.level`. Secrets written as `env:NAME` are read from the
+/// environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
         Some(path) => {
@@ -117,7 +211,28 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         config.logging.level = level;
     }
 
+    config.resolve_secrets()?;
+
     Ok(config)
+}
+
+impl Config {
+    fn resolve_secrets(&mut self) -> Result<(), ConfigError> {
+        self.server.api_key = resolve_optional_secret(self.server.api_key.take())?;
+        self.upstream.api_key = resolve_optional_secret(self.upstream.api_key.take())?;
+        Ok(())
+    }
+}
+
+fn resolve_optional_secret(value: Option<String>) -> Result<Option<String>, ConfigError> {
+    value
+        .map(|value| match value.strip_prefix("env:") {
+            Some(name) => std::env::var(name).map_err(|_| ConfigError::Secret {
+                name: name.to_owned(),
+            }),
+            None => Ok(value),
+        })
+        .transpose()
 }
 
 #[cfg(test)]
@@ -128,6 +243,8 @@ mod tests {
     fn defaults_are_loopback() {
         let config = Config::default();
         assert_eq!(config.server.bind, "127.0.0.1:8080");
+        assert_eq!(config.upstream.kind, "openai-chat");
+        assert_eq!(config.upstream.default_model, "gpt-4o-mini");
         assert_eq!(config.logging.level, "info");
         assert_eq!(config.logging.format, "text");
     }
@@ -146,5 +263,24 @@ mod tests {
         )
         .expect("config");
         assert_eq!(config.server.bind, "0.0.0.0:9000");
+    }
+
+    #[test]
+    fn secrets_are_resolved_from_the_environment() {
+        let expected = std::env::var("PATH").expect("PATH is set in the test environment");
+        let mut config = Config::default();
+        config.upstream.api_key = Some("env:PATH".to_owned());
+        config.resolve_secrets().expect("resolve");
+        assert_eq!(config.upstream.api_key.as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn missing_secrets_are_reported() {
+        let mut config = Config::default();
+        config.server.api_key = Some("env:RESPONDI_TEST_UNSET_SECRET".to_owned());
+        assert!(matches!(
+            config.resolve_secrets(),
+            Err(ConfigError::Secret { .. })
+        ));
     }
 }

@@ -1,0 +1,363 @@
+use std::time::Duration;
+
+use respondi_core::{Upstream, UpstreamError};
+use respondi_ir::{
+    Finish, Item, Message, Part, ReasoningEffort, Request, Role, TextFormat, Tool, ToolCall,
+    ToolChoice, ToolMode, ToolOutput,
+};
+use respondi_upstream_openai_chat::{Config, MaxTokensField, OpenAiChat, request, response};
+use serde_json::json;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn base_request() -> Request {
+    Request {
+        model: Some("gpt-test".to_owned()),
+        previous_response_id: None,
+        instructions: Some("be brief".to_owned()),
+        input: Vec::new(),
+        include: Vec::new(),
+        tools: Vec::new(),
+        tool_choice: None,
+        parallel_tool_calls: true,
+        temperature: None,
+        top_p: None,
+        presence_penalty: None,
+        frequency_penalty: None,
+        max_output_tokens: None,
+        max_tool_calls: None,
+        text_format: None,
+        reasoning_effort: None,
+        stream: false,
+        background: false,
+        store: true,
+        metadata: Default::default(),
+        safety_identifier: None,
+        prompt_cache_key: None,
+    }
+}
+
+#[test]
+fn encodes_a_full_chat_request() {
+    let request = Request {
+        input: vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![
+                    Part::Text("hello".to_owned()),
+                    Part::Image {
+                        url: "https://example.test/a.png".to_owned(),
+                        detail: Some("high".to_owned()),
+                    },
+                ],
+                phase: None,
+            }),
+            Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("calling".to_owned())],
+                phase: Some(respondi_ir::Phase::Commentary),
+            }),
+            Item::ToolCall(ToolCall {
+                id: Some("fc_1".to_owned()),
+                call_id: "call_1".to_owned(),
+                name: "lookup".to_owned(),
+                arguments: "{\"q\":\"x\"}".to_owned(),
+            }),
+            Item::ToolOutput(ToolOutput {
+                call_id: "call_1".to_owned(),
+                parts: vec![Part::Text("result".to_owned())],
+            }),
+        ],
+        tools: vec![Tool {
+            name: "lookup".to_owned(),
+            description: Some("Look something up".to_owned()),
+            parameters: Some(json!({"type": "object"})),
+            strict: Some(true),
+        }],
+        tool_choice: Some(ToolChoice::Function("lookup".to_owned())),
+        temperature: Some(0.5),
+        top_p: Some(0.9),
+        presence_penalty: Some(0.1),
+        frequency_penalty: Some(0.2),
+        max_output_tokens: Some(128),
+        text_format: Some(TextFormat::JsonSchema {
+            name: "answer".to_owned(),
+            description: Some("An answer".to_owned()),
+            schema: Some(json!({"type": "object"})),
+            strict: true,
+        }),
+        reasoning_effort: Some(ReasoningEffort::Medium),
+        ..base_request()
+    };
+
+    let encoded =
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
+
+    assert_eq!(encoded["model"], "gpt-test");
+    assert_eq!(encoded["stream"], false);
+    assert_eq!(encoded["max_completion_tokens"], 128);
+    assert_eq!(encoded["reasoning_effort"], "medium");
+    assert_eq!(encoded["tool_choice"]["function"]["name"], "lookup");
+    assert_eq!(encoded["tools"][0]["function"]["strict"], true);
+    assert_eq!(encoded["response_format"]["type"], "json_schema");
+
+    let messages = encoded["messages"].as_array().expect("messages");
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[0]["content"], "be brief");
+    assert_eq!(messages[1]["role"], "user");
+    assert_eq!(messages[1]["content"][0]["type"], "text");
+    assert_eq!(messages[1]["content"][1]["type"], "image_url");
+    assert_eq!(messages[2]["role"], "assistant");
+    assert_eq!(messages[2]["content"], "calling");
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(messages[3]["role"], "tool");
+    assert_eq!(messages[3]["tool_call_id"], "call_1");
+    assert_eq!(messages[3]["content"], "result");
+}
+
+#[test]
+fn max_tokens_field_is_configurable() {
+    let mut request = base_request();
+    request.max_output_tokens = Some(64);
+
+    let legacy = request::encode(&request, "gpt-test", MaxTokensField::MaxTokens).expect("encode");
+    assert_eq!(legacy["max_tokens"], 64);
+    assert!(legacy.get("max_completion_tokens").is_none());
+
+    let modern =
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
+    assert_eq!(modern["max_completion_tokens"], 64);
+    assert!(modern.get("max_tokens").is_none());
+}
+
+#[test]
+fn rejects_unsupported_request_features() {
+    let mut request = base_request();
+    request.previous_response_id = Some("resp_1".to_owned());
+    assert!(matches!(
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        Err(UpstreamError::Unsupported(_))
+    ));
+
+    let mut request = base_request();
+    request.background = true;
+    assert!(matches!(
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        Err(UpstreamError::Unsupported(_))
+    ));
+
+    let mut request = base_request();
+    request.stream = true;
+    assert!(matches!(
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        Err(UpstreamError::Unsupported(_))
+    ));
+
+    let mut request = base_request();
+    request.tool_choice = Some(ToolChoice::Allowed {
+        tools: vec!["lookup".to_owned()],
+        mode: ToolMode::Auto,
+    });
+    assert!(matches!(
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        Err(UpstreamError::Unsupported(_))
+    ));
+
+    let mut request = base_request();
+    request.input = vec![Item::Message(Message {
+        role: Role::User,
+        parts: vec![Part::File {
+            filename: Some("a.pdf".to_owned()),
+            file_data: Some("data".to_owned()),
+            file_url: None,
+        }],
+        phase: None,
+    })];
+    assert!(matches!(
+        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        Err(UpstreamError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn decodes_text_tool_calls_usage_and_finish() {
+    let payload = json!({
+        "id": "chatcmpl_1",
+        "model": "gpt-4o",
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "hello",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"}
+                }]
+            },
+            "finish_reason": "tool_calls"
+        }],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 4,
+            "total_tokens": 14,
+            "prompt_tokens_details": {"cached_tokens": 3},
+            "completion_tokens_details": {"reasoning_tokens": 2}
+        }
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "fallback").expect("decode");
+
+    assert_eq!(decoded.id.as_deref(), Some("chatcmpl_1"));
+    assert_eq!(decoded.model, "gpt-4o");
+    assert_eq!(decoded.finish, Finish::ToolCalls);
+    assert_eq!(decoded.items.len(), 2);
+    assert!(matches!(&decoded.items[0], Item::Message(message) if message.role == Role::Assistant));
+    assert!(matches!(
+        &decoded.items[1],
+        Item::ToolCall(call) if call.call_id == "call_1" && call.name == "lookup"
+    ));
+    let usage = decoded.usage.expect("usage");
+    assert_eq!(usage.input_tokens, 10);
+    assert_eq!(usage.output_tokens, 4);
+    assert_eq!(usage.total_tokens, 14);
+    assert_eq!(usage.cached_tokens, 3);
+    assert_eq!(usage.reasoning_tokens, 2);
+}
+
+#[test]
+fn maps_finish_reasons() {
+    for (reason, expected) in [
+        ("stop", Finish::Stop),
+        ("length", Finish::Length),
+        ("content_filter", Finish::ContentFilter),
+        ("tool_calls", Finish::ToolCalls),
+    ] {
+        let payload = json!({
+            "choices": [{"message": {"content": "x"}, "finish_reason": reason}]
+        });
+        let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+        assert_eq!(decoded.finish, expected);
+    }
+}
+
+#[test]
+fn decodes_error_envelopes() {
+    let error = response::decode_error(
+        400,
+        br#"{"error":{"message":"bad request","code":"invalid","param":"model"}}"#,
+    );
+    match error {
+        UpstreamError::Status {
+            status,
+            code,
+            message,
+            param,
+        } => {
+            assert_eq!(status, 400);
+            assert_eq!(code.as_deref(), Some("invalid"));
+            assert_eq!(message, "bad request");
+            assert_eq!(param.as_deref(), Some("model"));
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+}
+
+fn client(base_url: String, timeout: Duration) -> OpenAiChat {
+    OpenAiChat::new(Config {
+        base_url,
+        api_key: Some("test-key".to_owned()),
+        default_model: "gpt-default".to_owned(),
+        max_tokens_field: MaxTokensField::MaxCompletionTokens,
+        timeout,
+    })
+    .expect("client")
+}
+
+#[tokio::test]
+async fn completes_against_a_mock_upstream() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_1",
+            "model": "gpt-upstream",
+            "choices": [{
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        })))
+        .mount(&server)
+        .await;
+
+    let client = client(server.uri(), Duration::from_secs(5));
+    let response = client.complete(base_request()).await.expect("completion");
+
+    assert_eq!(response.model, "gpt-upstream");
+    assert_eq!(response.finish, Finish::Stop);
+    assert!(
+        matches!(&response.items[0], Item::Message(message) if message.role == Role::Assistant)
+    );
+}
+
+#[tokio::test]
+async fn maps_upstream_4xx_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": {"message": "bad request", "code": "invalid", "param": "model"}
+        })))
+        .mount(&server)
+        .await;
+
+    let error = client(server.uri(), Duration::from_secs(5))
+        .complete(base_request())
+        .await
+        .expect_err("error");
+
+    assert!(matches!(error, UpstreamError::Status { status: 400, .. }));
+}
+
+#[tokio::test]
+async fn maps_upstream_5xx_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+            "error": {"message": "boom", "code": "server_error"}
+        })))
+        .mount(&server)
+        .await;
+
+    let error = client(server.uri(), Duration::from_secs(5))
+        .complete(base_request())
+        .await
+        .expect_err("error");
+
+    assert!(matches!(error, UpstreamError::Status { status: 500, .. }));
+}
+
+#[tokio::test]
+async fn maps_timeouts() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!({
+                    "choices": [{"message": {"content": "late"}, "finish_reason": "stop"}]
+                })),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client(server.uri(), Duration::from_millis(50))
+        .complete(base_request())
+        .await
+        .expect_err("timeout");
+
+    assert!(matches!(error, UpstreamError::Timeout));
+}

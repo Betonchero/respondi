@@ -39,6 +39,17 @@ curl http://127.0.0.1:18080/healthz
 # {"status":"ok"}
 ```
 
+Send an OpenResponses request:
+
+```sh
+curl http://127.0.0.1:18080/v1/responses \
+  -H 'content-type: application/json' \
+  -d '{"model":"gpt-4o-mini","input":"Say hello in exactly three words."}'
+```
+
+v0 forwards non-streaming requests to an OpenAI Chat Completions upstream.
+Streaming SSE, response storage, and the compaction endpoint are planned.
+
 ## Configuration
 
 Configuration is TOML, read from `respondi.toml` in the working directory by
@@ -55,6 +66,7 @@ Secrets use `env:NAME` values so they stay out of the file:
 [server]
 bind = "127.0.0.1:8080"
 # api_key = "env:RESPONDI_API_KEY"
+max_body_bytes = 16777216
 
 [upstream]
 kind = "openai-chat"

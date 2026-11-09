@@ -2,28 +2,167 @@
 
 use axum::Json;
 use axum::Router;
-use axum::routing::get;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{HeaderValue, Request, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{get, post};
+use respondi_core::{convert, ids};
+use respondi_protocol::{CreateResponseBody, ResponseResource};
 use serde_json::{Value, json};
+use tracing::Instrument;
+
+use crate::error::ApiError;
+use crate::state::AppState;
 
 /// Build the route table.
-pub fn router() -> Router {
-    Router::new().route("/healthz", get(healthz))
+pub fn router(state: AppState) -> Router {
+    let responses = Router::new()
+        .route("/v1/responses", post(create_response))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
+    Router::new()
+        .route("/healthz", get(healthz))
+        .merge(responses)
+        .layer(middleware::from_fn(with_request_id))
+        .with_state(state)
 }
 
 async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
+async fn create_response(
+    State(state): State<AppState>,
+    body: Body,
+) -> Result<Json<ResponseResource>, ApiError> {
+    let limit = state.max_body_bytes();
+    let bytes = axum::body::to_bytes(body, limit)
+        .await
+        .map_err(|_| ApiError::payload_too_large(limit))?;
+
+    let request: CreateResponseBody = serde_json::from_slice(&bytes)?;
+    request.validate()?;
+
+    let ir_request = convert::request_from_protocol(&request);
+    let response = state.upstream().complete(ir_request).await?;
+
+    let id = ids::response_id();
+    let created_at = respondi_protocol::now_unix();
+    let resource = convert::response_to_protocol(&response, &request, id, created_at);
+
+    Ok(Json(resource))
+}
+
+async fn require_auth(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if let Some(expected) = state.client_api_key() {
+        let provided = request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok());
+        let expected = format!("Bearer {expected}");
+        if provided != Some(expected.as_str()) {
+            return Err(ApiError::unauthorized());
+        }
+    }
+
+    Ok(next.run(request).await)
+}
+
+async fn with_request_id(request: Request<Body>, next: Next) -> Response {
+    let id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(ids::request_id);
+
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let span = tracing::info_span!(
+        "http_request",
+        request_id = %id,
+        method = %method,
+        path = %path,
+    );
+
+    let mut response = next.run(request).instrument(span).await;
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
+    use respondi_core::{Upstream, UpstreamError};
+    use respondi_ir::{
+        Finish, Item, Message, Part, Request as IrRequest, Response as IrResponse, Role,
+    };
+    use serde_json::{Value, json};
     use tower::ServiceExt;
+
+    use super::*;
+
+    struct MockUpstream {
+        result: Result<IrResponse, UpstreamError>,
+    }
+
+    #[async_trait]
+    impl Upstream for MockUpstream {
+        async fn complete(&self, _request: IrRequest) -> Result<IrResponse, UpstreamError> {
+            self.result.clone()
+        }
+    }
+
+    fn completed() -> IrResponse {
+        IrResponse {
+            id: Some("chatcmpl_test".to_owned()),
+            model: "gpt-test".to_owned(),
+            items: vec![Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("hello there".to_owned())],
+                phase: None,
+            })],
+            finish: Finish::Stop,
+            usage: None,
+        }
+    }
+
+    fn app(result: Result<IrResponse, UpstreamError>) -> Router {
+        let state = AppState::new(Arc::new(MockUpstream { result }), None);
+        router(state)
+    }
+
+    async fn send(app: Router, request: Request<Body>) -> (StatusCode, Value, Option<String>) {
+        let response = app.oneshot(request).await.expect("response");
+        let status = response.status();
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let value: Value = serde_json::from_slice(&body).expect("json");
+        (status, value, request_id)
+    }
 
     #[tokio::test]
     async fn healthz_reports_ok() {
-        let response = router()
+        let response = app(Ok(completed()))
             .oneshot(
                 Request::builder()
                     .uri("/healthz")
@@ -38,5 +177,121 @@ mod tests {
             .await
             .expect("body");
         assert_eq!(&body[..], br#"{"status":"ok"}"#);
+    }
+
+    #[tokio::test]
+    async fn creates_a_response() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "model": "gpt-test",
+                    "input": "hello",
+                })
+                .to_string(),
+            ))
+            .expect("request");
+
+        let (status, body, request_id) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert!(request_id.is_some());
+        assert_eq!(body["object"], "response");
+        assert_eq!(body["status"], "completed");
+        assert_eq!(body["model"], "gpt-test");
+        assert!(body["id"].as_str().unwrap().starts_with("resp_"));
+        assert_eq!(body["output"][0]["type"], "message");
+        assert_eq!(body["output"][0]["role"], "assistant");
+        assert_eq!(body["output"][0]["content"][0]["type"], "output_text");
+        assert_eq!(body["output"][0]["content"][0]["text"], "hello there");
+        assert!(body["created_at"].is_i64());
+        assert!(body["completed_at"].is_i64());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_json() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from("{not json"))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_fields() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "temperature": 9.0 }).to_string()))
+            .expect("request");
+
+        let (status, body, _) = send(app(Ok(completed())), request).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_request");
+        assert_eq!(body["error"]["param"], "temperature");
+    }
+
+    #[tokio::test]
+    async fn maps_upstream_errors() {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .expect("request");
+
+        let (status, body, _) = send(
+            app(Err(UpstreamError::unsupported(
+                "input_file is not supported",
+            ))),
+            request,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
+    async fn requires_a_bearer_token_when_configured() {
+        let state = AppState::new(
+            Arc::new(MockUpstream {
+                result: Ok(completed()),
+            }),
+            Some("client-key".to_owned()),
+        );
+        let app = router(state);
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .expect("request");
+
+        let (status, body, _) = send(app.clone(), request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"]["code"], "invalid_request");
+
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/responses")
+            .header("content-type", "application/json")
+            .header("authorization", "Bearer client-key")
+            .body(Body::from(json!({ "input": "hello" }).to_string()))
+            .expect("request");
+
+        let (status, _, _) = send(app, request).await;
+        assert_eq!(status, StatusCode::OK);
     }
 }

@@ -96,9 +96,50 @@ with linear backoff. Requests beyond `max_concurrent_requests` receive a
 `too_many_requests` error. Each request gets an `x-request-id` response header,
 and completion logs include the status and latency.
 
+## Compliance
+
+The official [OpenResponses compliance suite](../openresponses) passes against
+a real OpenAI-compatible upstream (NVIDIA NIM,
+`nvidia/nemotron-3.5-super-vl-120b-a12b`):
+
+| Test | Result |
+|---|---|
+| `basic-response` | pass |
+| `system-prompt` | pass |
+| `multi-turn` | pass |
+| `tool-calling` | pass |
+| `image-input` | pass |
+| `assistant-phase` | pass |
+| `response-output-phase-schema` | pass |
+| `streaming-response` | pass |
+
+Run the suite against a local gateway with:
+
+```sh
+make compliance \
+  BASE_URL=http://127.0.0.1:8080/v1 \
+  API_KEY=test \
+  MODEL=gpt-4o-mini
+```
+
+Set `FILTER=streaming-response` to run one test. Override `COMPLIANCE_DIR` when
+the suite is checked out somewhere other than `../openresponses`.
+
+The same eight HTTP tests run against a deterministic mock upstream, with no
+provider key, via:
+
+```sh
+make compliance-mock
+```
+
+CI runs that target on every push. The remaining suite cases cover WebSocket
+transport and `/responses/compact`, which v0 defers; they fail by design with
+`not_implemented` or a refused WebSocket connection.
+
 ## Docker
 
-The image is a static musl build on distroless, running as `nonroot`:
+The image is a static musl build on distroless, running as `nonroot` (65532),
+with a read-only root filesystem and no capabilities:
 
 ```sh
 docker build -f docker/Dockerfile -t respondi:local .
@@ -107,11 +148,41 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   respondi:local
 ```
 
-Compose runs the same image with a read-only root filesystem, dropped
-capabilities, and the port bound to loopback:
+The image includes a `HEALTHCHECK` that runs `respondi healthcheck`, so no
+shell or `curl` is needed inside the container. Override the probe target with
+`RESPONDI_HEALTHCHECK_URL` if the server listens somewhere other than
+`127.0.0.1:8080`.
+
+Verified with `--read-only --cap-drop=ALL --security-opt no-new-privileges`:
+the container runs as `nonroot` (65532), reports healthy, and serves both JSON
+and SSE `POST /v1/responses`.
+
+Build both supported architectures with Buildx:
+
+```sh
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  -f docker/Dockerfile -t respondi:local .
+```
+
+Compose runs the same image with the hardened defaults:
 
 ```sh
 OPENAI_API_KEY=... docker compose -f docker/compose.yaml up --build
+```
+
+Podman and rootless Docker work with the same flags. For Kubernetes, use a
+`securityContext` like:
+
+```yaml
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
 ```
 
 ## License

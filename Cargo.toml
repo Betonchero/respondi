@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/upstream-openai-chat",
     "crates/server",
+    "crates/mock-upstream",
 ]
 
 [workspace.package]

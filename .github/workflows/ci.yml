@@ -28,6 +28,23 @@ jobs:
         with:
           command: check
 
+  compliance-mock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: openresponses/openresponses
+          path: .compliance/openresponses
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - name: Run HTTP compliance suite against the mock upstream
+        env:
+          COMPLIANCE_DIR: ${{ github.workspace }}/.compliance/openresponses
+          FILTER: basic-response,system-prompt,multi-turn,tool-calling,image-input,assistant-phase,response-output-phase-schema,streaming-response
+        run: ./scripts/compliance-mock.sh
+
   docker:
     runs-on: ubuntu-latest
     steps:

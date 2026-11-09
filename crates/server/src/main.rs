@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use respondi_server::AppState;
 use respondi_server::app;
@@ -21,6 +22,11 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse()?;
+
+    if let Command::Healthcheck { url } = &args.command {
+        return healthcheck(url).await;
+    }
+
     let path = args.config.or_else(default_config);
     let config = config::load(path.as_deref())?;
     init_tracing(&config);
@@ -36,9 +42,29 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+async fn healthcheck(url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()?
+        .get(url)
+        .send()
+        .await?;
+
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("healthcheck returned HTTP {}", response.status()).into())
+    }
+}
+
 fn default_config() -> Option<PathBuf> {
     let path = PathBuf::from("respondi.toml");
     path.exists().then_some(path)
+}
+
+fn default_healthcheck_url() -> String {
+    std::env::var("RESPONDI_HEALTHCHECK_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8080/healthz".to_owned())
 }
 
 fn init_tracing(config: &Config) {
@@ -74,31 +100,109 @@ async fn shutdown() {
     tracing::info!("shutting down");
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Serve,
+    Healthcheck { url: String },
+}
+
 struct Args {
     config: Option<PathBuf>,
+    command: Command,
 }
 
 impl Args {
     fn parse() -> Result<Self, String> {
-        let mut config = None;
-        let mut args = std::env::args().skip(1);
+        Self::parse_from(std::env::args().skip(1))
+    }
 
+    fn parse_from<I>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let mut args = args.into_iter().peekable();
+
+        if args.peek().map(String::as_str) == Some("healthcheck") {
+            args.next();
+            let url = match args.next() {
+                Some(flag) if flag == "--url" => args.next().ok_or("--url requires a value")?,
+                Some(other) => return Err(format!("unknown argument: {other}")),
+                None => default_healthcheck_url(),
+            };
+            if let Some(other) = args.next() {
+                return Err(format!("unknown argument: {other}"));
+            }
+            return Ok(Self {
+                config: None,
+                command: Command::Healthcheck { url },
+            });
+        }
+
+        let mut config = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--config" | "-c" => {
                     config = Some(args.next().ok_or("--config requires a path")?.into());
                 }
                 "--help" | "-h" => {
-                    println!(
-                        "respondi {}\n\nUsage: respondi [--config <path>]\n\nEnvironment:\n  RESPONDI_BIND  override server.bind\n  RUST_LOG       override logging.level",
-                        env!("CARGO_PKG_VERSION")
-                    );
+                    print_help();
                     std::process::exit(0);
                 }
                 other => return Err(format!("unknown argument: {other}")),
             }
         }
 
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            command: Command::Serve,
+        })
+    }
+}
+
+fn print_help() {
+    println!(
+        "respondi {}\n\nUsage:\n  respondi [--config <path>]\n  respondi healthcheck [--url <url>]\n\nEnvironment:\n  RESPONDI_BIND  override server.bind\n  RESPONDI_HEALTHCHECK_URL  override the healthcheck URL\n  RUST_LOG       override logging.level",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_the_default_serve_command() {
+        let parsed = Args::parse_from(args(&[])).expect("args");
+        assert_eq!(parsed.command, Command::Serve);
+        assert!(parsed.config.is_none());
+    }
+
+    #[test]
+    fn parses_a_config_path() {
+        let parsed = Args::parse_from(args(&["--config", "respondi.toml"])).expect("args");
+        assert_eq!(parsed.config, Some(PathBuf::from("respondi.toml")));
+        assert_eq!(parsed.command, Command::Serve);
+    }
+
+    #[test]
+    fn parses_the_healthcheck_command() {
+        let parsed = Args::parse_from(args(&["healthcheck", "--url", "http://localhost/healthz"]))
+            .expect("args");
+        assert_eq!(
+            parsed.command,
+            Command::Healthcheck {
+                url: "http://localhost/healthz".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_arguments() {
+        assert!(Args::parse_from(args(&["--bogus"])).is_err());
+        assert!(Args::parse_from(args(&["healthcheck", "--bogus"])).is_err());
     }
 }

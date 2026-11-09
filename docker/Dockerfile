@@ -3,20 +3,29 @@
 # Build a static musl binary so the final image needs no libc.
 FROM rust:1-slim-bookworm AS builder
 
+ARG TARGETARCH=amd64
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends musl-tools pkg-config \
-    && rm -rf /var/lib/apt/lists/* \
-    && rustup target add x86_64-unknown-linux-musl
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p respondi-server
+
+RUN case "$TARGETARCH" in \
+        amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
+        arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
+        *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && rustup target add "$RUST_TARGET" \
+    && cargo build --release --locked --target "$RUST_TARGET" -p respondi-server \
+    && cp "target/$RUST_TARGET/release/respondi" /usr/local/bin/respondi
 
 # Distroless: no shell, no package manager, non-root by default.
 FROM gcr.io/distroless/static-debian12:nonroot
 
-COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/respondi /usr/local/bin/respondi
+COPY --from=builder /usr/local/bin/respondi /usr/local/bin/respondi
 
 # Inside a container the process must listen on all interfaces to be reachable.
 ENV RESPONDI_BIND=0.0.0.0:8080
@@ -24,4 +33,6 @@ ENV RUST_LOG=info
 
 USER nonroot:nonroot
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/respondi", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/respondi"]

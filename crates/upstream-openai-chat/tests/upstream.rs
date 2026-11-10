@@ -8,7 +8,7 @@ use respondi_ir::{
     ToolChoice, ToolMode, ToolOutput,
 };
 use respondi_upstream_openai_chat::{
-    Config, MaxTokensField, OpenAiChat, request, response,
+    Config, OpenAiChat, request, response,
     stream::{ChatStreamDecoder, SseParser},
 };
 use serde_json::json;
@@ -95,8 +95,7 @@ fn encodes_a_full_chat_request() {
         ..base_request()
     };
 
-    let encoded =
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
 
     assert_eq!(encoded["model"], "gpt-test");
     assert_eq!(encoded["stream"], false);
@@ -121,18 +120,13 @@ fn encodes_a_full_chat_request() {
 }
 
 #[test]
-fn max_tokens_field_is_configurable() {
+fn caps_output_with_max_completion_tokens() {
     let mut request = base_request();
     request.max_output_tokens = Some(64);
 
-    let legacy = request::encode(&request, "gpt-test", MaxTokensField::MaxTokens).expect("encode");
-    assert_eq!(legacy["max_tokens"], 64);
-    assert!(legacy.get("max_completion_tokens").is_none());
-
-    let modern =
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
-    assert_eq!(modern["max_completion_tokens"], 64);
-    assert!(modern.get("max_tokens").is_none());
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    assert_eq!(encoded["max_completion_tokens"], 64);
+    assert!(encoded.get("max_tokens").is_none());
 }
 
 #[test]
@@ -140,8 +134,7 @@ fn encodes_streaming_requests_with_usage() {
     let mut request = base_request();
     request.stream = true;
 
-    let encoded =
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens).expect("encode");
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
 
     assert_eq!(encoded["stream"], true);
     assert_eq!(encoded["stream_options"]["include_usage"], true);
@@ -152,14 +145,14 @@ fn rejects_unsupported_request_features() {
     let mut request = base_request();
     request.previous_response_id = Some("resp_1".to_owned());
     assert!(matches!(
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        request::encode(&request, "gpt-test"),
         Err(UpstreamError::Unsupported(_))
     ));
 
     let mut request = base_request();
     request.background = true;
     assert!(matches!(
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        request::encode(&request, "gpt-test"),
         Err(UpstreamError::Unsupported(_))
     ));
 
@@ -169,7 +162,7 @@ fn rejects_unsupported_request_features() {
         mode: ToolMode::Auto,
     });
     assert!(matches!(
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        request::encode(&request, "gpt-test"),
         Err(UpstreamError::Unsupported(_))
     ));
 
@@ -184,7 +177,7 @@ fn rejects_unsupported_request_features() {
         phase: None,
     })];
     assert!(matches!(
-        request::encode(&request, "gpt-test", MaxTokensField::MaxCompletionTokens),
+        request::encode(&request, "gpt-test"),
         Err(UpstreamError::Unsupported(_))
     ));
 }
@@ -501,7 +494,6 @@ fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> Open
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gpt-default".to_owned(),
-        max_tokens_field: MaxTokensField::MaxCompletionTokens,
         timeout,
         connect_timeout: Duration::from_secs(2),
         retry_attempts,
@@ -517,7 +509,6 @@ fn client_with_transforms(base_url: String, request_transforms: TransformConfig)
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gpt-default".to_owned(),
-        max_tokens_field: MaxTokensField::MaxCompletionTokens,
         timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(2),
         retry_attempts: 0,

@@ -34,7 +34,6 @@ kind = "openai-chat"
 base_url = "http://127.0.0.1:$MOCK_PORT/v1"
 api_key = "test-key"
 default_model = "mock-model"
-max_tokens_field = "max_tokens"
 timeout_secs = 30
 connect_timeout_secs = 5
 retry_attempts = 0

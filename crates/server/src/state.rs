@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use respondi_core::Upstream as UpstreamTrait;
-use respondi_upstream_openai_chat::{Config as AdapterConfig, MaxTokensField, OpenAiChat};
+use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::config::{Config, ConfigError};
@@ -86,19 +86,10 @@ fn build_upstream(config: &Config) -> Result<OpenAiChat, ConfigError> {
         });
     }
 
-    let max_tokens_field =
-        MaxTokensField::parse(&config.upstream.max_tokens_field).map_err(|message| {
-            ConfigError::Invalid {
-                field: "upstream.max_tokens_field".to_owned(),
-                message,
-            }
-        })?;
-
     OpenAiChat::new(AdapterConfig {
         base_url: config.upstream.base_url.clone(),
         api_key: config.upstream.api_key.clone(),
         default_model: config.upstream.default_model.clone(),
-        max_tokens_field,
         timeout: config.upstream.timeout(),
         connect_timeout: config.upstream.connect_timeout(),
         retry_attempts: config.upstream.retry_attempts,

@@ -80,7 +80,6 @@ kind = "openai-chat"
 base_url = "https://api.openai.com/v1"
 api_key = "env:OPENAI_API_KEY"
 default_model = "gpt-4o-mini"
-max_tokens_field = "max_completion_tokens"
 timeout_secs = 120
 connect_timeout_secs = 10
 retry_attempts = 2
@@ -104,17 +103,21 @@ jq transforms rewrite the encoded request body at the last step before it is
 sent upstream. Each transform has a unique `id` and exactly one of `script`
 (inline) or `path` (a file, absolute or relative to `scripts_dir`).
 
+The encoder always writes `max_completion_tokens`; providers that still require
+`max_tokens` use the sample script. Ready-to-use scripts live in
+[`examples/transforms/`](examples/transforms):
+
 ```toml
 [upstream]
-scripts_dir = "scripts"
+scripts_dir = "examples/transforms"
+
+[[upstream.request_transforms]]
+id = "max-tokens"
+path = "max-tokens.jq"
 
 [[upstream.request_transforms]]
 id = "effort"
-script = 'if .reasoning_effort == "xhigh" then .reasoning_effort = "max" else . end'
-
-[[upstream.request_transforms]]
-id = "thinking"
-path = "thinking.jq"
+path = "deepseek-reasoning-effort.jq"
 ```
 
 Model-level transforms override provider transforms with the same `id` and
@@ -130,7 +133,7 @@ script = '.reasoning_effort = "max"'
 Every script is compiled at startup, and a failing script returns a
 `server_error` naming the transform. DeepSeek, for example, accepts
 `reasoning_effort = "max"`, which the OpenResponses schema cannot express
-directly; the transform above maps the protocol's `xhigh` to it.
+directly; `deepseek-reasoning-effort.jq` maps the protocol's `xhigh` to it.
 
 ## Compliance
 

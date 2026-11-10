@@ -24,7 +24,14 @@ All notable changes to this project are documented here. The format follows
   `make compliance-mock` for running the HTTP compliance suite without a
   provider key.
 - User-configurable jq request transforms, inline or from `scripts_dir`, at
-  the provider and model level with id-based overrides.
+  the provider and model level with id-based overrides. Ready-to-use scripts
+  are in `examples/transforms/`.
+
+### Changed
+
+- The adapter always emits `max_completion_tokens`. The `max_tokens_field`
+  config option was removed; providers that require `max_tokens` use the
+  `max-tokens.jq` sample transform instead.
 
 ### Known limitations
 

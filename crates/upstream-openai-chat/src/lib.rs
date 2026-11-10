@@ -13,7 +13,7 @@ pub mod response;
 pub mod stream;
 
 pub use client::OpenAiChat;
-pub use config::{Config, MaxTokensField};
+pub use config::Config;
 
 /// The upstream format name used in configuration.
 pub const FORMAT: &str = "openai-chat";

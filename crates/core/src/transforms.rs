@@ -453,4 +453,66 @@ mod tests {
         assert_eq!(output, json!({"model": "m", "reasoning_effort": "max"}));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn example_transforms_compile_and_work() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/transforms");
+        let mut examples = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("examples dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("jq") {
+                continue;
+            }
+            examples.push(Transform {
+                id: path
+                    .file_stem()
+                    .expect("stem")
+                    .to_string_lossy()
+                    .into_owned(),
+                script: None,
+                path: Some(path.display().to_string()),
+            });
+        }
+        assert!(!examples.is_empty());
+        Transforms::compile(&config(examples, BTreeMap::new()), Path::new(""))
+            .expect("examples compile");
+
+        let max_tokens = Transforms::compile(
+            &config(
+                vec![Transform {
+                    id: "max-tokens".to_owned(),
+                    script: None,
+                    path: Some(dir.join("max-tokens.jq").display().to_string()),
+                }],
+                BTreeMap::new(),
+            ),
+            Path::new(""),
+        )
+        .expect("max-tokens");
+        let output = max_tokens
+            .apply("m", json!({"max_completion_tokens": 32}))
+            .expect("apply");
+        assert_eq!(output, json!({"max_tokens": 32}));
+
+        let effort = Transforms::compile(
+            &config(
+                vec![Transform {
+                    id: "deepseek-reasoning-effort".to_owned(),
+                    script: None,
+                    path: Some(
+                        dir.join("deepseek-reasoning-effort.jq")
+                            .display()
+                            .to_string(),
+                    ),
+                }],
+                BTreeMap::new(),
+            ),
+            Path::new(""),
+        )
+        .expect("effort");
+        let output = effort
+            .apply("m", json!({"reasoning_effort": "xhigh"}))
+            .expect("apply");
+        assert_eq!(output, json!({"reasoning_effort": "max"}));
+    }
 }

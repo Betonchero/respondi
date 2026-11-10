@@ -6,14 +6,8 @@ use respondi_ir::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::config::MaxTokensField;
-
 /// Encode a neutral request as a Chat Completions JSON body.
-pub fn encode(
-    request: &Request,
-    model: &str,
-    max_tokens_field: MaxTokensField,
-) -> Result<Value, UpstreamError> {
+pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
     let mut body = Map::new();
@@ -53,7 +47,7 @@ pub fn encode(
         body.insert("frequency_penalty".to_owned(), json!(penalty));
     }
     if let Some(tokens) = request.max_output_tokens {
-        body.insert(max_tokens_field.as_str().to_owned(), json!(tokens));
+        body.insert("max_completion_tokens".to_owned(), json!(tokens));
     }
     if let Some(format) = &request.text_format
         && let Some(value) = encode_response_format(format)

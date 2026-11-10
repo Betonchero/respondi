@@ -78,9 +78,6 @@ pub struct Upstream {
     /// The model used when a request omits one.
     #[serde(default = "default_model")]
     pub default_model: String,
-    /// Which request field caps output tokens.
-    #[serde(default = "default_max_tokens_field")]
-    pub max_tokens_field: String,
     /// The total upstream request timeout, in seconds.
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -108,7 +105,6 @@ impl Default for Upstream {
             base_url: default_base_url(),
             api_key: None,
             default_model: default_model(),
-            max_tokens_field: default_max_tokens_field(),
             timeout_secs: default_timeout_secs(),
             connect_timeout_secs: default_connect_timeout_secs(),
             retry_attempts: default_retry_attempts(),
@@ -146,10 +142,6 @@ fn default_base_url() -> String {
 
 fn default_model() -> String {
     "gpt-4o-mini".to_owned()
-}
-
-fn default_max_tokens_field() -> String {
-    "max_completion_tokens".to_owned()
 }
 
 fn default_timeout_secs() -> u64 {

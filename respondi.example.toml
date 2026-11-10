@@ -21,8 +21,6 @@ kind = "openai-chat"
 base_url = "https://api.openai.com/v1"
 api_key = "env:OPENAI_API_KEY"
 default_model = "gpt-4o-mini"
-# Some OpenAI-compatible servers still require `max_tokens`.
-max_tokens_field = "max_completion_tokens"
 # Total and connection-establishment timeouts, in seconds.
 timeout_secs = 120
 connect_timeout_secs = 10
@@ -30,6 +28,7 @@ connect_timeout_secs = 10
 retry_attempts = 2
 retry_backoff_ms = 250
 # Directory used to resolve relative `path` values in request transforms.
+# Copy the scripts you need from `examples/transforms`.
 scripts_dir = "scripts"
 
 # Optional jq transforms run on the encoded request body just before it is sent
@@ -38,12 +37,12 @@ scripts_dir = "scripts"
 # model-only transforms are appended.
 #
 # [[upstream.request_transforms]]
-# id = "effort"
-# script = '.reasoning_effort = "max"'
+# id = "max-tokens"
+# path = "max-tokens.jq"
 #
 # [[upstream.request_transforms]]
-# id = "thinking"
-# path = "thinking.jq"
+# id = "effort"
+# script = '.reasoning_effort = "max"'
 #
 # # Override the provider "effort" transform for one model.
 # [[upstream.models."deepseek-flash".request_transforms]]

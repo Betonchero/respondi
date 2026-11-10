@@ -92,7 +92,7 @@ impl Upstream for OpenAiChat {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model, self.config.max_tokens_field)?;
+        let payload = crate::request::encode(&request, &model)?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!(
@@ -127,7 +127,7 @@ impl Upstream for OpenAiChat {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model, self.config.max_tokens_field)?;
+        let payload = crate::request::encode(&request, &model)?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!(

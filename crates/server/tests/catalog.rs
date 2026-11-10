@@ -72,6 +72,36 @@ async fn lists_models_from_the_upstream() {
 }
 
 #[tokio::test]
+async fn uses_google_api_key_for_gemini_catalog() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .and(header("x-goog-api-key", "test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "models": [{
+                "name": "models/gemini-3.5-flash-lite",
+                "displayName": "Gemini 3.5 Flash Lite",
+                "inputTokenLimit": 1000000,
+                "outputTokenLimit": 65536,
+                "supportedGenerationMethods": ["generateContent", "countTokens"]
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut settings = config(server.uri());
+    settings.upstream.kind = respondi_upstream_gemini_interactions::FORMAT.to_owned();
+    settings.upstream.default_model = "gemini-3.5-flash-lite".to_owned();
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"][0]["id"], "gemini-3.5-flash-lite");
+    assert_eq!(body["data"][0]["display_name"], "Gemini 3.5 Flash Lite");
+    assert_eq!(body["data"][0]["context_window"], 1000000);
+}
+
+#[tokio::test]
 async fn enriches_models_with_models_dev() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

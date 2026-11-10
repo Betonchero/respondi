@@ -37,6 +37,7 @@ struct ReasoningState {
     content_started: bool,
     summary: String,
     summary_started: bool,
+    signature: Option<String>,
 }
 
 struct MessageState {
@@ -108,6 +109,7 @@ impl Assembler {
             Event::Start => Vec::new(),
             Event::ReasoningDelta(text) => self.on_reasoning_delta(text),
             Event::ReasoningSummaryDelta(text) => self.on_reasoning_summary_delta(text),
+            Event::ReasoningSignature(signature) => self.on_reasoning_signature(signature),
             Event::TextDelta(text) => self.on_text_delta(text),
             Event::ToolCallStart { index, id, name } => self.on_tool_start(index, id, name),
             Event::ToolCallDelta { index, arguments } => self.on_tool_delta(index, arguments),
@@ -235,6 +237,18 @@ impl Assembler {
         events
     }
 
+    fn on_reasoning_signature(&mut self, signature: String) -> Vec<StreamingEvent> {
+        if signature.is_empty() {
+            return Vec::new();
+        }
+
+        let events = self.ensure_reasoning_item();
+        if let Some(state) = self.reasoning.as_mut() {
+            state.signature = Some(signature);
+        }
+        events
+    }
+
     fn ensure_reasoning_item(&mut self) -> Vec<StreamingEvent> {
         if self.reasoning.is_some() {
             return Vec::new();
@@ -256,6 +270,7 @@ impl Assembler {
             content_started: false,
             summary: String::new(),
             summary_started: false,
+            signature: None,
         });
 
         vec![self.emit(StreamingEvent::OutputItemAdded {
@@ -545,7 +560,7 @@ impl Assembler {
                 .content_started
                 .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
             summary,
-            encrypted_content: None,
+            encrypted_content: state.signature,
         };
         self.items[state.output_index as usize] = item.clone();
         events.push(self.emit(StreamingEvent::OutputItemDone {
@@ -644,7 +659,7 @@ impl Assembler {
                     .content_started
                     .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
                 summary,
-                encrypted_content: None,
+                encrypted_content: state.signature,
             };
             self.items[state.output_index as usize] = item;
         }

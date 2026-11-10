@@ -230,6 +230,25 @@ async fn assembles_reasoning_summary_parts() {
 }
 
 #[tokio::test]
+async fn assembles_reasoning_signatures_as_encrypted_content() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ReasoningSignature("sig_1".to_owned())),
+        Ok(Event::TextDelta("answer".to_owned())),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    let response = final_response(&events);
+    match &response.output[0] {
+        ItemField::Reasoning {
+            encrypted_content, ..
+        } => assert_eq!(encrypted_content.as_deref(), Some("sig_1")),
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn assembles_an_incomplete_response() {
     let events = collect(vec![
         Ok(Event::Start),

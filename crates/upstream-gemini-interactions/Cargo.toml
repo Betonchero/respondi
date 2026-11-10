@@ -1,0 +1,24 @@
+[package]
+name = "respondi-upstream-gemini-interactions"
+description = "Gemini Interactions API adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+respondi-core = { path = "../core" }
+respondi-ir = { path = "../ir" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true

@@ -5,9 +5,10 @@
 `respondi` is a small, local, OpenResponses-compatible gateway written in
 Rust. It is designed to expose a single client contract — OpenResponses
 (`POST /v1/responses`, JSON and SSE) — and translate requests to upstream
-providers such as OpenAI Chat Completions. Provider-specific dialects stay
-behind the adapter layer, so clients never speak Chat Completions, Anthropic
-Messages, or Gemini `generateContent` directly.
+providers such as OpenAI Chat Completions or the Gemini Interactions API.
+Provider-specific dialects stay behind the adapter layer, so clients never
+speak Chat Completions, Anthropic Messages, or Gemini `generateContent`
+directly.
 
 ## Build
 
@@ -47,13 +48,30 @@ curl http://127.0.0.1:18080/v1/responses \
   -d '{"model":"gpt-4o-mini","input":"Say hello in exactly three words."}'
 ```
 
-v0 forwards requests to an OpenAI Chat Completions upstream and supports both
-JSON responses and streaming SSE (`"stream": true`).
+v0 forwards requests to an OpenAI Chat Completions or Gemini Interactions
+upstream and supports both JSON responses and streaming SSE
+(`"stream": true`).
+
+Gemini uses the Interactions API in stateless mode (`store: false`), so full
+conversation history is resent on every turn. Gemini thought signatures are
+carried through OpenResponses `reasoning.encrypted_content`; when the client
+returns them, the adapter replays the corresponding `thought` and
+`function_call` steps. If a client drops reasoning items, tool continuations
+still work by sending the `function_result` alone.
+
+Gemini's Interactions API only offers implicit caching, which matches a stable
+prompt prefix. Leading system/developer messages and `instructions` are
+therefore hoisted into the request-level `system_instruction`, while
+system/developer messages that appear after the conversation starts are sent
+positionally as `user_input` steps. This keeps `system_instruction` unchanged
+when an instruction is added mid-conversation, so the cached prefix survives.
 
 Response storage is not implemented yet, so `previous_response_id` returns
 `previous_response_not_found`, and `POST /v1/responses/compact` returns
 `not_implemented`. `store` is accepted for schema compatibility but responses
 are not persisted. WebSocket transport and `/responses/compact` are deferred.
+The Gemini adapter also rejects `background: true`, item references,
+compaction input, and video/file input; it supports text and image content.
 
 ## Configuration
 
@@ -89,6 +107,20 @@ retry_backoff_ms = 250
 level = "info"
 format = "text" # or "json"
 ```
+
+For Gemini, switch the adapter and endpoint:
+
+```toml
+[upstream]
+kind = "gemini-interactions"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key = "env:GEMINI_API_KEY"
+default_model = "gemini-3.5-flash-lite"
+```
+
+The Gemini adapter sends the key as `x-goog-api-key` and maps
+`reasoning.effort` to `generation_config.thinking_level`, requesting thinking
+summaries with `thinking_summaries = "auto"`.
 
 Requests must use `application/json` (or a `+json` media type). Transient
 upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
@@ -221,19 +253,22 @@ other routes. Set `catalog.enabled = false` to remove the route entirely.
 ## Compliance
 
 The official [OpenResponses compliance suite](../openresponses) passes against
-a real OpenAI-compatible upstream (NVIDIA NIM,
-`nvidia/nemotron-3.5-super-vl-120b-a12b`):
+real upstreams:
 
-| Test | Result |
-|---|---|
-| `basic-response` | pass |
-| `system-prompt` | pass |
-| `multi-turn` | pass |
-| `tool-calling` | pass |
-| `image-input` | pass |
-| `assistant-phase` | pass |
-| `response-output-phase-schema` | pass |
-| `streaming-response` | pass |
+| Test | OpenAI-compatible | Gemini Interactions |
+|---|---|---|
+| `basic-response` | pass | pass |
+| `system-prompt` | pass | pass |
+| `multi-turn` | pass | pass |
+| `tool-calling` | pass | pass |
+| `image-input` | pass | pass |
+| `assistant-phase` | pass | pass |
+| `response-output-phase-schema` | pass | pass |
+| `streaming-response` | pass | pass |
+
+The OpenAI-compatible column was verified with NVIDIA NIM
+(`nvidia/nemotron-3.5-super-vl-120b-a12b`); the Gemini column with
+`gemini-3.5-flash-lite`.
 
 Run the suite against a local gateway with:
 

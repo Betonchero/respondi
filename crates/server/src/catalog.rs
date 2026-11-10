@@ -38,6 +38,13 @@ pub struct CatalogState {
 struct UpstreamSource {
     url: String,
     api_key: Option<String>,
+    auth: UpstreamAuth,
+}
+
+#[derive(Clone, Copy)]
+enum UpstreamAuth {
+    Bearer,
+    GoogleApiKey,
 }
 
 struct ModelsDevSourceConfig {
@@ -87,6 +94,11 @@ impl CatalogState {
             (settings.enabled && !settings.upstream_path.is_empty()).then(|| UpstreamSource {
                 url: join_url(&config.upstream.base_url, &settings.upstream_path),
                 api_key: config.upstream.api_key.clone(),
+                auth: if config.upstream.kind == respondi_upstream_gemini_interactions::FORMAT {
+                    UpstreamAuth::GoogleApiKey
+                } else {
+                    UpstreamAuth::Bearer
+                },
             });
         let models_dev = if settings.enabled && settings.models_dev.enabled {
             Some(ModelsDevSourceConfig::from_config(&settings.models_dev)?)
@@ -282,7 +294,10 @@ impl CatalogState {
     async fn fetch_upstream(&self, source: &UpstreamSource) -> Result<Value, FetchError> {
         let mut request = self.client.get(&source.url);
         if let Some(api_key) = &source.api_key {
-            request = request.bearer_auth(api_key);
+            request = match source.auth {
+                UpstreamAuth::Bearer => request.bearer_auth(api_key),
+                UpstreamAuth::GoogleApiKey => request.header("x-goog-api-key", api_key),
+            };
         }
         let response = request
             .send()

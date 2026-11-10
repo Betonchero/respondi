@@ -18,10 +18,17 @@ max_body_bytes = 16777216
 max_concurrent_requests = 64
 
 [upstream]
+# `openai-chat` (OpenAI-compatible Chat Completions) or `gemini-interactions`
+# (Gemini Interactions API).
 kind = "openai-chat"
 base_url = "https://api.openai.com/v1"
 api_key = "env:OPENAI_API_KEY"
 default_model = "gpt-4o-mini"
+# For Gemini:
+# kind = "gemini-interactions"
+# base_url = "https://generativelanguage.googleapis.com/v1beta"
+# api_key = "env:GEMINI_API_KEY"
+# default_model = "gemini-3.5-flash-lite"
 # Total and connection-establishment timeouts, in seconds.
 timeout_secs = 120
 connect_timeout_secs = 10

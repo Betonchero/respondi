@@ -70,7 +70,7 @@ fn default_max_concurrent_requests() -> usize {
 /// Upstream provider settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Upstream {
-    /// The adapter to use. v0 supports only `openai-chat`.
+    /// The adapter to use: `openai-chat` or `gemini-interactions`.
     #[serde(default = "default_kind")]
     pub kind: String,
     /// The provider's API base URL.

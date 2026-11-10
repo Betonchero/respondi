@@ -5,10 +5,10 @@
 `respondi` is a small, local, OpenResponses-compatible gateway written in
 Rust. It is designed to expose a single client contract — OpenResponses
 (`POST /v1/responses`, JSON and SSE) — and translate requests to upstream
-providers such as OpenAI Chat Completions or the Gemini Interactions API.
-Provider-specific dialects stay behind the adapter layer, so clients never
-speak Chat Completions, Anthropic Messages, or Gemini `generateContent`
-directly.
+providers such as OpenAI Chat Completions, the Gemini Interactions API, or the
+Anthropic Messages API. Provider-specific dialects stay behind the adapter
+layer, so clients never speak Chat Completions, Anthropic Messages, or Gemini
+interactions directly.
 
 ## Build
 
@@ -45,12 +45,14 @@ Send an OpenResponses request:
 ```sh
 curl http://127.0.0.1:18080/v1/responses \
   -H 'content-type: application/json' \
-  -d '{"model":"gpt-4o-mini","input":"Say hello in exactly three words."}'
+  -d '{"model":"nvidia/nemotron-3.5-super-vl:free","input":"Say hello in exactly three words."}'
 ```
 
-v0 forwards requests to an OpenAI Chat Completions or Gemini Interactions
-upstream and supports both JSON responses and streaming SSE
+Forwards requests to an OpenAI Chat Completions, Gemini Interactions, or
+Anthropic Messages upstream and supports both JSON responses and streaming SSE
 (`"stream": true`).
+
+### Adapter specific details
 
 Gemini uses the Interactions API in stateless mode (`store: false`), so full
 conversation history is resent on every turn. Gemini thought signatures are
@@ -72,6 +74,21 @@ Response storage is not implemented yet, so `previous_response_id` returns
 are not persisted. WebSocket transport and `/responses/compact` are deferred.
 The Gemini adapter also rejects `background: true`, item references,
 compaction input, and video/file input; it supports text and image content.
+
+Anthropic Messages targets the latest API surface (Claude 5.x: Fable, Opus,
+Sonnet, and Haiku). Leading `instructions` and system/developer messages are
+hoisted into the top-level `system` field; later system/developer messages stay
+positional as `role: "system"` turns, so adding an instruction mid-conversation
+does not rewrite the cached prompt prefix. Mid-conversation system messages are
+available on the Claude 5 family and Claude Opus 4.8. If an upstream rejects them,
+rewrite those roles with a jq `request_transforms`
+script. Anthropic's `thinking` text is a display summary, maps to `reasoning.summary`;
+the opaque `signature` maps to `reasoning.encrypted_content`, and `reasoning.content` stays empty.
+Redacted thinking is preserved as an opaque envelope. `reasoning.effort` maps directly to
+`output_config.effort` (`low`/`medium`/`high`/`xhigh`) with adaptive thinking
+and `display: "summarized"`; `text.format` maps to `output_config.format`, and
+`max_tokens` is sent with a default when the request omits
+`max_output_tokens`.
 
 ## Configuration
 
@@ -95,9 +112,9 @@ max_concurrent_requests = 64
 
 [upstream]
 kind = "openai-chat"
-base_url = "https://api.openai.com/v1"
-api_key = "env:OPENAI_API_KEY"
-default_model = "gpt-4o-mini"
+base_url = "https://openrouter.ai/api/v1"
+api_key = "env:OPENROUTER_API_KEY"
+default_model = "liquid/lfm-3-1.7b"
 timeout_secs = 120
 connect_timeout_secs = 10
 retry_attempts = 2
@@ -121,6 +138,20 @@ default_model = "gemini-3.5-flash-lite"
 The Gemini adapter sends the key as `x-goog-api-key` and maps
 `reasoning.effort` to `generation_config.thinking_level`, requesting thinking
 summaries with `thinking_summaries = "auto"`.
+
+For Anthropic, switch the adapter and endpoint:
+
+```toml
+[upstream]
+kind = "anthropic-messages"
+base_url = "https://api.anthropic.com/v1"
+api_key = "env:ANTHROPIC_API_KEY"
+default_model = "claude-opus-5-5"
+```
+
+The adapter sends `x-api-key`, `Authorization: Bearer`, and
+`anthropic-version: 2023-06-01`, so the same configuration also works with
+OpenRouter's Messages endpoint (`https://openrouter.ai/api/v1`).
 
 Requests must use `application/json` (or a `+json` media type). Transient
 upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
@@ -250,25 +281,43 @@ restarts and offline runs keep the last good catalog.
 If `server.api_key` is set, `/v1/models` requires the same bearer token as the
 other routes. Set `catalog.enabled = false` to remove the route entirely.
 
+## Response extensions
+
+These are gateway extensions, not part of OpenResponses compliance.
+
+- `usage.cost_usd` is an optional number. It is computed from the catalog's
+  per-million-token prices when both input and output prices are known: cached
+  input uses `cache_hit` (falling back to `input`), uncached input uses `input`,
+  and output uses `output`. It is omitted when the model has no known price.
+- `prompt_cache_key` is forwarded unchanged to OpenAI-compatible upstreams that
+  accept it. It is a best-effort implicit-cache routing hint, not a cache
+  primitive. Providers that manage caching automatically may ignore it
+  (Gemini Interactions and Anthropic Messages drop it). Use a request transform
+  if a vendor needs the field renamed or removed; the gateway never exposes
+  provider cache controls on the front door.
+- Model provenance is reserved for `metadata.respondi` (a JSON object encoded as
+  a string). The gateway only adds it when the client did not set the key.
+
 ## Compliance
 
 The official [OpenResponses compliance suite](../openresponses) passes against
 real upstreams:
 
-| Test | OpenAI-compatible | Gemini Interactions |
-|---|---|---|
-| `basic-response` | pass | pass |
-| `system-prompt` | pass | pass |
-| `multi-turn` | pass | pass |
-| `tool-calling` | pass | pass |
-| `image-input` | pass | pass |
-| `assistant-phase` | pass | pass |
-| `response-output-phase-schema` | pass | pass |
-| `streaming-response` | pass | pass |
+| Test | OpenAI-compatible | Gemini Interactions | Anthropic Messages |
+|---|---|---|---|
+| `basic-response` | pass | pass | pass |
+| `system-prompt` | pass | pass | pass |
+| `multi-turn` | pass | pass | pass |
+| `tool-calling` | pass | pass | pass |
+| `image-input` | pass | pass | pass |
+| `assistant-phase` | pass | pass | pass |
+| `response-output-phase-schema` | pass | pass | pass |
+| `streaming-response` | pass | pass | pass |
 
 The OpenAI-compatible column was verified with NVIDIA NIM
 (`nvidia/nemotron-3.5-super-vl-120b-a12b`); the Gemini column with
-`gemini-3.5-flash-lite`.
+`gemini-3.5-flash-lite`; the Anthropic column through OpenRouter's Messages
+endpoint (`https://openrouter.ai/api/v1`) with `nvidia/nemotron-3.5-super-vl:free`.
 
 Run the suite against a local gateway with:
 
@@ -276,7 +325,7 @@ Run the suite against a local gateway with:
 make compliance \
   BASE_URL=http://127.0.0.1:8080/v1 \
   API_KEY=test \
-  MODEL=gpt-4o-mini
+  MODEL=nvidia/nemotron-3.5-super-vl:free
 ```
 
 Set `FILTER=streaming-response` to run one test. Override `COMPLIANCE_DIR` when

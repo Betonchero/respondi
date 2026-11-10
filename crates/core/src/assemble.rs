@@ -10,6 +10,7 @@ use respondi_protocol::{
     ResponseStatus, StreamingEvent, Usage as ProtocolUsage,
 };
 
+use crate::catalog::{Pricing, usage_cost_usd};
 use crate::error::UpstreamError;
 use crate::ids;
 use crate::upstream::EventStream;
@@ -26,6 +27,7 @@ pub struct Assembler {
     message: Option<MessageState>,
     tool_calls: BTreeMap<usize, ToolState>,
     usage: Option<Usage>,
+    pricing: Option<Pricing>,
     finish: Option<Finish>,
     terminal: bool,
 }
@@ -67,6 +69,7 @@ impl Assembler {
         model: impl Into<String>,
         created_at: i64,
         request: CreateResponseBody,
+        pricing: Option<Pricing>,
     ) -> Self {
         Self {
             response_id: response_id.into(),
@@ -79,6 +82,7 @@ impl Assembler {
             message: None,
             tool_calls: BTreeMap::new(),
             usage: None,
+            pricing,
             finish: None,
             terminal: false,
         }
@@ -743,7 +747,14 @@ impl Assembler {
         .output(self.items.clone());
 
         match &self.usage {
-            Some(usage) => builder.usage(protocol_usage(usage)),
+            Some(usage) => {
+                let mut protocol = protocol_usage(usage);
+                protocol.cost_usd = self
+                    .pricing
+                    .as_ref()
+                    .and_then(|pricing| usage_cost_usd(usage, pricing));
+                builder.usage(protocol)
+            }
             None => builder,
         }
     }
@@ -786,6 +797,7 @@ fn protocol_usage(usage: &Usage) -> ProtocolUsage {
         output_tokens_details: respondi_protocol::OutputTokensDetails {
             reasoning_tokens: usage.reasoning_tokens,
         },
+        cost_usd: None,
     }
 }
 
@@ -796,8 +808,9 @@ pub fn assemble(
     model: impl Into<String>,
     created_at: i64,
     request: CreateResponseBody,
+    pricing: Option<Pricing>,
 ) -> impl Stream<Item = StreamingEvent> + Send {
-    let mut assembler = Assembler::new(response_id, model, created_at, request);
+    let mut assembler = Assembler::new(response_id, model, created_at, request, pricing);
     let initial = assembler.start();
 
     stream::unfold(

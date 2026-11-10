@@ -14,6 +14,8 @@ use respondi_protocol::{
 };
 use serde_json::Value;
 
+use crate::catalog::{Pricing, usage_cost_usd};
+
 /// Convert a validated request body into the neutral IR.
 pub fn request_from_protocol(request: &CreateResponseBody) -> Request {
     Request {
@@ -70,6 +72,7 @@ pub fn response_to_protocol(
     request: &CreateResponseBody,
     id: String,
     created_at: i64,
+    pricing: Option<&Pricing>,
 ) -> ResponseResource {
     let output = response.items.iter().map(item_to_field).collect();
     let mut built = ResponseBuilder::from_request(id, response.model.clone(), request)
@@ -98,7 +101,10 @@ pub fn response_to_protocol(
                 Some(respondi_protocol::IncompleteDetails::native(reason.clone()));
         }
     }
-    built.usage = response.usage.as_ref().map(usage_to_protocol);
+    built.usage = response
+        .usage
+        .as_ref()
+        .map(|usage| usage_to_protocol(usage, pricing));
 
     built
 }
@@ -120,7 +126,7 @@ fn item_param_to_ir(item: &ItemParam) -> Item {
         ItemParam::ItemReference(reference) => Item::ItemReference(reference.id.clone()),
         ItemParam::Reasoning(reasoning) => Item::Reasoning(Reasoning {
             id: reasoning.id.clone(),
-            content: Vec::new(),
+            content: reasoning_content(&reasoning.content),
             summary: reasoning
                 .summary
                 .iter()
@@ -162,6 +168,24 @@ fn item_param_to_ir(item: &ItemParam) -> Item {
             call_id: output.call_id.clone(),
             parts: input_content_to_parts(&output.output),
         }),
+    }
+}
+
+fn reasoning_content(content: &Option<Value>) -> Vec<String> {
+    match content {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::String(text) => Some(text.clone()),
+                Value::Object(object) => object
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                _ => None,
+            })
+            .collect(),
+        Some(Value::String(text)) => vec![text.clone()],
+        _ => Vec::new(),
     }
 }
 
@@ -414,7 +438,7 @@ fn parse_image_detail(detail: Option<&str>) -> ImageDetail {
     }
 }
 
-fn usage_to_protocol(usage: &Usage) -> respondi_protocol::Usage {
+fn usage_to_protocol(usage: &Usage, pricing: Option<&Pricing>) -> respondi_protocol::Usage {
     respondi_protocol::Usage {
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
@@ -425,6 +449,7 @@ fn usage_to_protocol(usage: &Usage) -> respondi_protocol::Usage {
         output_tokens_details: respondi_protocol::OutputTokensDetails {
             reasoning_tokens: usage.reasoning_tokens,
         },
+        cost_usd: pricing.and_then(|pricing| usage_cost_usd(usage, pricing)),
     }
 }
 

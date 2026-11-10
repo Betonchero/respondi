@@ -1,7 +1,7 @@
 //! Streaming assembly tests.
 
 use futures_util::{StreamExt, stream};
-use respondi_core::{EventStream, UpstreamError, assemble};
+use respondi_core::{EventStream, Pricing, UpstreamError, assemble};
 use respondi_ir::{Event, Finish, Usage};
 use respondi_protocol::{CreateResponseBody, ItemField, ResponseStatus, StreamingEvent};
 
@@ -12,11 +12,25 @@ fn request() -> CreateResponseBody {
     }
 }
 
-async fn collect(events: Vec<Result<Event, UpstreamError>>) -> Vec<StreamingEvent> {
+async fn collect_with_pricing(
+    events: Vec<Result<Event, UpstreamError>>,
+    pricing: Option<Pricing>,
+) -> Vec<StreamingEvent> {
     let stream: EventStream = Box::pin(stream::iter(events));
-    assemble(stream, "resp_test", "gpt-test", 1_700_000_000, request())
-        .collect()
-        .await
+    assemble(
+        stream,
+        "resp_test",
+        "gpt-test",
+        1_700_000_000,
+        request(),
+        pricing,
+    )
+    .collect()
+    .await
+}
+
+async fn collect(events: Vec<Result<Event, UpstreamError>>) -> Vec<StreamingEvent> {
+    collect_with_pricing(events, None).await
 }
 
 fn types(events: &[StreamingEvent]) -> Vec<&'static str> {
@@ -183,6 +197,36 @@ async fn assembles_reasoning_before_the_message() {
     assert_eq!(usage.total_tokens, 14);
     assert_eq!(usage.input_tokens_details.cached_tokens, 2);
     assert_eq!(usage.output_tokens_details.reasoning_tokens, 3);
+    assert!(usage.cost_usd.is_none());
+}
+
+#[tokio::test]
+async fn assembles_usage_cost_when_priced() {
+    let pricing = Pricing {
+        input: Some(1.0),
+        output: Some(2.0),
+        cache_create: None,
+        cache_hit: Some(0.25),
+    };
+    let events = collect_with_pricing(
+        vec![
+            Ok(Event::TextDelta("answer".to_owned())),
+            Ok(Event::Usage(Usage {
+                input_tokens: 1_000_000,
+                output_tokens: 500_000,
+                total_tokens: 1_500_000,
+                cached_tokens: 400_000,
+                reasoning_tokens: 100_000,
+            })),
+            Ok(Event::Finish(Finish::Stop)),
+        ],
+        Some(pricing),
+    )
+    .await;
+
+    let usage = final_response(&events).usage.as_ref().expect("usage");
+    let cost = usage.cost_usd.expect("cost");
+    assert!((cost - 1.7).abs() < 1e-12);
 }
 
 #[tokio::test]

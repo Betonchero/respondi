@@ -15,7 +15,7 @@ use crate::response::{
 /// Parses server-sent-event frames from a byte stream.
 #[derive(Debug, Default)]
 pub struct SseParser {
-    buffer: String,
+    buffer: Vec<u8>,
     data: Vec<String>,
     pending: VecDeque<String>,
 }
@@ -28,7 +28,7 @@ impl SseParser {
 
     /// Feed bytes, buffering any incomplete line.
     pub fn feed(&mut self, chunk: &[u8]) {
-        self.buffer.push_str(&String::from_utf8_lossy(chunk));
+        self.buffer.extend_from_slice(chunk);
         self.drain_lines(false);
     }
 
@@ -47,20 +47,22 @@ impl SseParser {
     }
 
     fn drain_lines(&mut self, at_end: bool) {
-        while let Some(position) = self.buffer.find('\n') {
-            let mut line = self.buffer[..position].to_owned();
-            self.buffer.drain(..=position);
-            if line.ends_with('\r') {
+        while let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
+            let mut line = self.buffer.drain(..=position).collect::<Vec<_>>();
+            line.pop();
+            if line.last() == Some(&b'\r') {
                 line.pop();
             }
+            let line = String::from_utf8_lossy(&line).into_owned();
             self.process_line(&line);
         }
 
         if at_end && !self.buffer.is_empty() {
             let mut line = std::mem::take(&mut self.buffer);
-            if line.ends_with('\r') {
+            if line.last() == Some(&b'\r') {
                 line.pop();
             }
+            let line = String::from_utf8_lossy(&line).into_owned();
             self.process_line(&line);
         }
     }
@@ -432,4 +434,35 @@ struct StreamInteraction {
 #[derive(Debug, Deserialize)]
 struct Metadata {
     total_usage: Option<InteractionUsage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SseParser;
+
+    #[test]
+    fn decodes_utf8_split_at_every_byte_offset() {
+        let payload = "data: {\"text\":\"héllo → 世界\"}\n\n";
+        let expected = "{\"text\":\"héllo → 世界\"}";
+        let bytes = payload.as_bytes();
+
+        for split in 0..=bytes.len() {
+            let mut parser = SseParser::new();
+            parser.feed(&bytes[..split]);
+            parser.feed(&bytes[split..]);
+            parser.finish();
+
+            assert_eq!(parser.pop().as_deref(), Some(expected), "split at {split}");
+            assert_eq!(parser.pop(), None, "split at {split}");
+        }
+    }
+
+    #[test]
+    fn replaces_invalid_utf8_with_replacement_character() {
+        let mut parser = SseParser::new();
+        parser.feed(b"data: a\xffb\n\n");
+        parser.finish();
+
+        assert_eq!(parser.pop().as_deref(), Some("a\u{fffd}b"));
+    }
 }

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use glob::Pattern;
+use respondi_ir::Usage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -28,6 +29,34 @@ impl Catalog {
             data,
         }
     }
+
+    /// Find a model by the id used in requests.
+    pub fn model(&self, id: &str) -> Option<&Model> {
+        self.data.iter().find(|model| model.id == id)
+    }
+
+    /// The per-million-token prices for a model, when known.
+    pub fn pricing(&self, id: &str) -> Option<&Pricing> {
+        self.model(id).and_then(|model| model.pricing.as_ref())
+    }
+}
+
+/// Estimate a response's cost in USD from per-million-token prices.
+///
+/// Requires both input and output prices; cached input falls back to the input
+/// price. Returns `None` when the price is incomplete.
+pub fn usage_cost_usd(usage: &Usage, pricing: &Pricing) -> Option<f64> {
+    let input = pricing.input?;
+    let output = pricing.output?;
+    let cached = usage.cached_tokens.clamp(0, usage.input_tokens.max(0));
+    let uncached = usage.input_tokens.max(0) - cached;
+    let cache_hit = pricing.cache_hit.unwrap_or(input);
+
+    // Adapters do not report cache-write tokens yet, so cache_create is not billed.
+    let cost = uncached as f64 * input
+        + cached as f64 * cache_hit
+        + usage.output_tokens.max(0) as f64 * output;
+    Some(cost / 1_000_000.0)
 }
 
 /// One model in the catalog.
@@ -1263,5 +1292,94 @@ mod tests {
             filtered.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["gpt-4o", "gpt-4o-mini"]
         );
+    }
+
+    #[test]
+    fn prices_cached_and_uncached_input() {
+        let pricing = Pricing {
+            input: Some(1.0),
+            output: Some(2.0),
+            cache_create: None,
+            cache_hit: Some(0.25),
+        };
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 500_000,
+            total_tokens: 1_500_000,
+            cached_tokens: 400_000,
+            reasoning_tokens: 100_000,
+        };
+
+        let cost = usage_cost_usd(&usage, &pricing).expect("cost");
+        assert!((cost - 1.7).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cached_input_falls_back_to_the_input_price() {
+        let pricing = Pricing {
+            input: Some(1.0),
+            output: Some(2.0),
+            cache_create: None,
+            cache_hit: None,
+        };
+        let usage = Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 0,
+            total_tokens: 1_000_000,
+            cached_tokens: 250_000,
+            reasoning_tokens: 0,
+        };
+
+        let cost = usage_cost_usd(&usage, &pricing).expect("cost");
+        assert!((cost - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn omits_cost_when_input_or_output_price_is_missing() {
+        let usage = Usage::default();
+        assert_eq!(
+            usage_cost_usd(
+                &usage,
+                &Pricing {
+                    input: Some(1.0),
+                    ..Pricing::default()
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            usage_cost_usd(
+                &usage,
+                &Pricing {
+                    output: Some(1.0),
+                    ..Pricing::default()
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn minimal_usage_costs_zero_when_priced() {
+        let pricing = Pricing {
+            input: Some(1.0),
+            output: Some(2.0),
+            ..Pricing::default()
+        };
+        assert_eq!(usage_cost_usd(&Usage::default(), &pricing), Some(0.0));
+    }
+
+    #[test]
+    fn catalog_pricing_looks_up_known_models_only() {
+        let mut model = Model::new("priced", "respondi");
+        model.pricing = Some(Pricing {
+            input: Some(1.0),
+            output: Some(2.0),
+            ..Pricing::default()
+        });
+        let catalog = Catalog::new(vec![model]);
+
+        assert!(catalog.pricing("priced").is_some());
+        assert!(catalog.pricing("missing").is_none());
     }
 }

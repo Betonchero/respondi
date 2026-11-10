@@ -141,6 +141,23 @@ fn encodes_streaming_requests_with_usage() {
 }
 
 #[test]
+fn forwards_prompt_cache_key() {
+    let mut request = base_request();
+    request.prompt_cache_key = Some("conv_123".to_owned());
+
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+
+    assert_eq!(encoded["prompt_cache_key"], "conv_123");
+}
+
+#[test]
+fn omits_prompt_cache_key_when_absent() {
+    let encoded = request::encode(&base_request(), "gpt-test").expect("encode");
+
+    assert!(encoded.get("prompt_cache_key").is_none());
+}
+
+#[test]
 fn rejects_unsupported_request_features() {
     let mut request = base_request();
     request.previous_response_id = Some("resp_1".to_owned());

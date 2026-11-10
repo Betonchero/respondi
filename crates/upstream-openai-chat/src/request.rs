@@ -60,6 +60,9 @@ pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
             Value::String(effort.as_str().to_owned()),
         );
     }
+    if let Some(key) = &request.prompt_cache_key {
+        body.insert("prompt_cache_key".to_owned(), Value::String(key.clone()));
+    }
 
     Ok(Value::Object(body))
 }

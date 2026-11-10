@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use glob::Pattern;
 use reqwest::StatusCode;
 use respondi_core::{
-    Catalog, EnrichMode, ModelsDevData, ModelsDevSource, RawTransforms, StaticModel,
+    Catalog, EnrichMode, ModelsDevData, ModelsDevSource, Pricing, RawTransforms, StaticModel,
     enrich_from_models_dev, filter_models, merge_static, normalize_upstream,
 };
 use serde_json::Value;
@@ -179,6 +179,11 @@ impl CatalogState {
     /// The current catalog snapshot.
     pub fn snapshot(&self) -> Arc<Catalog> {
         self.current.read().expect("catalog").clone()
+    }
+
+    /// The pricing for a model id in the current snapshot.
+    pub fn pricing(&self, model: &str) -> Option<Pricing> {
+        self.snapshot().pricing(model).cloned()
     }
 
     /// Fetch sources once, then spawn the periodic refresh task.

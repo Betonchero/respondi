@@ -101,10 +101,12 @@ async fn create_response(
             .model
             .clone()
             .unwrap_or_else(|| state.upstream().default_model().to_owned());
-        let frames = assemble::assemble(events, id, model, created_at, request).map(move |event| {
-            let _permit = &permit;
-            encode_event(&event).map_err(std::io::Error::other)
-        });
+        let pricing = state.catalog().pricing(&model);
+        let frames =
+            assemble::assemble(events, id, model, created_at, request, pricing).map(move |event| {
+                let _permit = &permit;
+                encode_event(&event).map_err(std::io::Error::other)
+            });
 
         return Response::builder()
             .header(header::CONTENT_TYPE, "text/event-stream")
@@ -125,7 +127,14 @@ async fn create_response(
 
     let id = ids::response_id();
     let created_at = respondi_protocol::now_unix();
-    let resource = convert::response_to_protocol(&response, &request, id, created_at);
+    let pricing = state.catalog().pricing(&response.model).or_else(|| {
+        request
+            .model
+            .as_deref()
+            .and_then(|model| state.catalog().pricing(model))
+    });
+    let resource =
+        convert::response_to_protocol(&response, &request, id, created_at, pricing.as_ref());
 
     Ok(Json::<ResponseResource>(resource).into_response())
 }

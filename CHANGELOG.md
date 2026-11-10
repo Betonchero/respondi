@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Anthropic Messages upstream adapter (`upstream.kind = "anthropic-messages"`)
+  targeting the latest Messages API: positional mid-conversation system
+  messages, tools and tool results, adaptive thinking with
+  `output_config.effort`, structured output formats, thinking signatures, and
+  redacted-thinking round-trips.
+- Optional `usage.cost_usd` computed from catalog prices, with cached and
+  uncached input priced separately and omitted when the model price is unknown.
+- `prompt_cache_key` passthrough to OpenAI-compatible upstreams as a
+  best-effort implicit-cache routing hint.
+- `AGENTS.md` with the repository's crate, protocol, testing, and extension
+  rules.
+
+### Fixed
+
+- SSE decoding now buffers raw bytes, so a UTF-8 character split across network
+  chunks is decoded intact instead of becoming replacement characters.
+
 ## [0.1.0] - 2026-11-09
 
 ### Added
@@ -53,3 +74,6 @@ All notable changes to this project are documented here. The format follows
 - The Gemini adapter is stateless and rejects `previous_response_id`,
   background execution, item references, and compaction. It accepts text and
   image content and replays tool results without requiring thought signatures.
+- The Anthropic Messages adapter rejects `background`, `previous_response_id`,
+  `allowed_tools`, video input, compaction, and item references. It sends a
+  default `max_tokens` when the request omits `max_output_tokens`.

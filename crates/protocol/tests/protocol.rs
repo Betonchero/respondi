@@ -26,8 +26,32 @@ fn sample_response() -> respondi_protocol::ResponseResource {
             total_tokens: 3,
             input_tokens_details: respondi_protocol::InputTokensDetails::default(),
             output_tokens_details: respondi_protocol::OutputTokensDetails::default(),
+            cost_usd: None,
         })
         .build()
+}
+
+#[test]
+fn usage_serializes_cost_only_when_known() {
+    let usage = respondi_protocol::Usage {
+        input_tokens: 1_000_000,
+        output_tokens: 500_000,
+        total_tokens: 1_500_000,
+        input_tokens_details: respondi_protocol::InputTokensDetails {
+            cached_tokens: 400_000,
+        },
+        output_tokens_details: respondi_protocol::OutputTokensDetails::default(),
+        cost_usd: Some(1.7),
+    };
+    let value = serde_json::to_value(&usage).expect("json");
+    assert_eq!(value["cost_usd"], json!(1.7));
+
+    let usage = respondi_protocol::Usage {
+        cost_usd: None,
+        ..usage
+    };
+    let value = serde_json::to_value(&usage).expect("json");
+    assert!(value.get("cost_usd").is_none());
 }
 
 #[test]

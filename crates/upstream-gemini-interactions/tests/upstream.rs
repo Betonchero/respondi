@@ -132,6 +132,16 @@ fn encodes_a_full_interaction_request() {
 }
 
 #[test]
+fn does_not_forward_prompt_cache_key() {
+    let mut request = base_request();
+    request.prompt_cache_key = Some("conv_123".to_owned());
+
+    let encoded = request::encode(&request, "gemini-test").expect("encode");
+
+    assert!(encoded.get("prompt_cache_key").is_none());
+}
+
+#[test]
 fn omits_function_calls_without_a_thought_signature() {
     let request = Request {
         input: vec![

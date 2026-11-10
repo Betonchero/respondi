@@ -62,7 +62,7 @@ pub struct OutputTokensDetails {
 }
 
 /// Token usage recorded for a response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Usage {
     /// The number of input tokens.
     pub input_tokens: i64,
@@ -74,6 +74,9 @@ pub struct Usage {
     pub input_tokens_details: InputTokensDetails,
     /// A breakdown of output token usage.
     pub output_tokens_details: OutputTokensDetails,
+    /// Estimated cost in USD, when the model's price is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 /// The complete response object returned by the API.

@@ -6,6 +6,7 @@ members = [
     "crates/core",
     "crates/upstream-openai-chat",
     "crates/upstream-gemini-interactions",
+    "crates/upstream-anthropic-messages",
     "crates/server",
     "crates/mock-upstream",
 ]

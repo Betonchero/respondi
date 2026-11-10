@@ -18,7 +18,7 @@ pub use assemble::{Assembler, assemble};
 pub use catalog::{
     Capabilities, Catalog, EffortLevel, EnrichMode, Model, ModelsDevData, ModelsDevSource, Pricing,
     Reasoning, StaticModel, enrich_from_models_dev, filter_models, merge_static,
-    normalize_upstream,
+    normalize_upstream, usage_cost_usd,
 };
 pub use error::{ConvertError, UpstreamError};
 pub use transforms::{

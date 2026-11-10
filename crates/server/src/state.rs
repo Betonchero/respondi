@@ -6,6 +6,7 @@ use respondi_core::Upstream as UpstreamTrait;
 use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::catalog::CatalogState;
 use crate::config::{Config, ConfigError};
 use crate::metrics::Metrics;
 
@@ -13,6 +14,7 @@ use crate::metrics::Metrics;
 #[derive(Clone)]
 pub struct AppState {
     upstream: Arc<dyn UpstreamTrait>,
+    catalog: Arc<CatalogState>,
     client_api_key: Option<String>,
     max_body_bytes: usize,
     concurrency: Arc<Semaphore>,
@@ -24,6 +26,7 @@ impl AppState {
     pub fn from_config(config: &Config) -> Result<Self, ConfigError> {
         Ok(Self {
             upstream: Arc::new(build_upstream(config)?),
+            catalog: CatalogState::from_config(config)?,
             client_api_key: config.server.api_key.clone(),
             max_body_bytes: config.server.max_body_bytes,
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
@@ -35,6 +38,7 @@ impl AppState {
     pub fn new(upstream: Arc<dyn UpstreamTrait>, client_api_key: Option<String>) -> Self {
         Self {
             upstream,
+            catalog: CatalogState::disabled(),
             client_api_key,
             max_body_bytes: 16 * 1024 * 1024,
             concurrency: Arc::new(Semaphore::new(64)),
@@ -51,6 +55,11 @@ impl AppState {
     /// The configured upstream.
     pub fn upstream(&self) -> &Arc<dyn UpstreamTrait> {
         &self.upstream
+    }
+
+    /// The model catalog.
+    pub fn catalog(&self) -> &Arc<CatalogState> {
+        &self.catalog
     }
 
     /// The optional client key that requests must present.

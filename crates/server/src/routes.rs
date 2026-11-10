@@ -11,7 +11,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::StreamExt;
-use respondi_core::{assemble, convert, ids};
+use respondi_core::{Catalog, assemble, convert, ids};
 use respondi_protocol::{CreateResponseBody, ResponseResource, encode_event};
 use serde_json::{Value, json};
 use tracing::Instrument;
@@ -21,10 +21,14 @@ use crate::state::AppState;
 
 /// Build the route table.
 pub fn router(state: AppState) -> Router {
-    let responses = Router::new()
+    let mut responses = Router::new()
         .route("/v1/responses", post(create_response))
-        .route("/v1/responses/compact", post(compact_response))
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+        .route("/v1/responses/compact", post(compact_response));
+    if state.catalog().enabled() {
+        responses = responses.route("/v1/models", get(list_models));
+    }
+    let responses =
+        responses.route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     Router::new()
         .route("/healthz", get(healthz))
@@ -38,6 +42,10 @@ pub fn router(state: AppState) -> Router {
 
 async fn healthz() -> Json<Value> {
     Json(json!({ "status": "ok" }))
+}
+
+async fn list_models(State(state): State<AppState>) -> Json<Catalog> {
+    Json(state.catalog().snapshot().as_ref().clone())
 }
 
 async fn compact_response() -> ApiError {

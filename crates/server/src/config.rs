@@ -1,9 +1,10 @@
 //! Configuration: TOML file plus environment overrides.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use respondi_core::TransformConfig;
+use respondi_core::{StaticModel, Transform, TransformConfig};
 use serde::Deserialize;
 
 /// The full gateway configuration.
@@ -21,6 +22,9 @@ pub struct Config {
     /// Logging settings.
     #[serde(default)]
     pub logging: Logging,
+    /// Optional model catalog exposed at `GET /v1/models`.
+    #[serde(default)]
+    pub catalog: CatalogConfig,
 }
 
 /// HTTP server settings.
@@ -160,6 +164,92 @@ fn default_retry_backoff_ms() -> u64 {
     250
 }
 
+/// Model catalog settings for the optional `GET /v1/models` extension.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct CatalogConfig {
+    /// Whether to expose the catalog endpoint.
+    pub enabled: bool,
+    /// How often to rebuild the catalog, in seconds. `0` disables refresh.
+    pub refresh_secs: u64,
+    /// The upstream model-list timeout, in seconds.
+    pub fetch_timeout_secs: u64,
+    /// Path appended to `upstream.base_url` for discovery. Empty disables it.
+    pub upstream_path: String,
+    /// Model ids to include, as glob patterns. Empty includes all.
+    pub include: Vec<String>,
+    /// Model ids to exclude, as glob patterns.
+    pub exclude: Vec<String>,
+    /// Directory for cached source payloads. Empty disables the disk cache.
+    pub cache_dir: String,
+    /// Directory for catalog jq scripts. Falls back to `upstream.scripts_dir`.
+    pub scripts_dir: String,
+    /// The fallback `owned_by` when the upstream does not provide one.
+    pub owned_by: String,
+    /// Manually configured models, which override discovered values.
+    pub static_models: Vec<StaticModel>,
+    /// jq transforms applied to the raw upstream response before normalization.
+    pub transforms: Vec<Transform>,
+    /// Optional models.dev enrichment.
+    pub models_dev: ModelsDevConfig,
+}
+
+impl Default for CatalogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            refresh_secs: 3600,
+            fetch_timeout_secs: 10,
+            upstream_path: "/models".to_owned(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            cache_dir: String::new(),
+            scripts_dir: String::new(),
+            owned_by: "respondi".to_owned(),
+            static_models: Vec::new(),
+            transforms: Vec::new(),
+            models_dev: ModelsDevConfig::default(),
+        }
+    }
+}
+
+/// Optional models.dev enrichment for the model catalog.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ModelsDevConfig {
+    /// Whether to use models.dev at all.
+    pub enabled: bool,
+    /// `models`, `catalog`, or `api`.
+    pub source: String,
+    /// The models.dev provider block used for scoped lookups.
+    pub provider: Option<String>,
+    /// An override for the models.dev URL.
+    pub url: Option<String>,
+    /// A local payload to read instead of fetching.
+    pub path: Option<String>,
+    /// How often to refresh models.dev, in seconds.
+    pub refresh_secs: u64,
+    /// `fill` to keep discovered values, or `override` to prefer models.dev.
+    pub mode: String,
+    /// respondi model id to models.dev id mappings.
+    pub aliases: BTreeMap<String, String>,
+}
+
+impl Default for ModelsDevConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            source: "catalog".to_owned(),
+            provider: None,
+            url: None,
+            path: None,
+            refresh_secs: 86_400,
+            mode: "fill".to_owned(),
+            aliases: BTreeMap::new(),
+        }
+    }
+}
+
 /// Logging settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Logging {
@@ -226,8 +316,9 @@ pub enum ConfigError {
 /// Load configuration from `path`, or defaults when it is `None`.
 ///
 /// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_SCRIPTS_DIR` overrides
-/// `upstream.scripts_dir`; `RUST_LOG` overrides `logging.level`. Secrets
-/// written as `env:NAME` are read from the environment.
+/// `upstream.scripts_dir`; `RESPONDI_CATALOG_CACHE_DIR` overrides
+/// `catalog.cache_dir`; `RUST_LOG` overrides `logging.level`. Secrets written
+/// as `env:NAME` are read from the environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
         Some(path) => {
@@ -252,6 +343,11 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         && !dir.is_empty()
     {
         config.upstream.scripts_dir = dir;
+    }
+    if let Ok(dir) = std::env::var("RESPONDI_CATALOG_CACHE_DIR")
+        && !dir.is_empty()
+    {
+        config.catalog.cache_dir = dir;
     }
     if let Ok(level) = std::env::var("RUST_LOG")
         && !level.is_empty()
@@ -378,6 +474,77 @@ mod tests {
             .expect("model transforms");
         assert_eq!(model.request_transforms.len(), 1);
         assert_eq!(model.request_transforms[0].id, "effort");
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../respondi.example.toml");
+        let text = std::fs::read_to_string(&path).expect("example config");
+        let config: Config = toml::from_str(&text).expect("example parses");
+        assert!(config.catalog.enabled);
+        assert_eq!(config.catalog.models_dev.source, "catalog");
+    }
+
+    #[test]
+    fn parses_catalog_and_models_dev_settings() {
+        let config: Config = toml::from_str(
+            r#"
+            [catalog]
+            enabled = true
+            refresh_secs = 60
+            upstream_path = "/v1/models"
+            include = ["deepseek-*"]
+            exclude = ["*-embedding"]
+            cache_dir = "/tmp/respondi-cache"
+
+            [[catalog.static_models]]
+            id = "deepseek-flash"
+            display_name = "DeepSeek Flash"
+            context_window = 1000000
+            reasoning_effort_levels = ["none", "low", "high", "max"]
+            default_reasoning_effort = "high"
+
+            [[catalog.transforms]]
+            id = "openrouter"
+            script = "."
+
+            [catalog.models_dev]
+            enabled = true
+            source = "catalog"
+            provider = "deepseek"
+            mode = "override"
+            aliases = { "deepseek-flash" = "deepseek/deepseek-v4.1-flash" }
+            "#,
+        )
+        .expect("config");
+
+        assert!(config.catalog.enabled);
+        assert_eq!(config.catalog.refresh_secs, 60);
+        assert_eq!(config.catalog.upstream_path, "/v1/models");
+        assert_eq!(config.catalog.include, ["deepseek-*"]);
+        assert_eq!(config.catalog.static_models.len(), 1);
+        assert_eq!(config.catalog.static_models[0].id, "deepseek-flash");
+        assert_eq!(
+            config.catalog.static_models[0].reasoning_effort_levels,
+            ["none", "low", "high", "max"]
+        );
+        assert_eq!(config.catalog.transforms.len(), 1);
+        assert!(config.catalog.models_dev.enabled);
+        assert_eq!(
+            config.catalog.models_dev.provider.as_deref(),
+            Some("deepseek")
+        );
+        assert_eq!(config.catalog.models_dev.mode, "override");
+        assert_eq!(
+            config
+                .catalog
+                .models_dev
+                .aliases
+                .get("deepseek-flash")
+                .map(String::as_str),
+            Some("deepseek/deepseek-v4.1-flash")
+        );
     }
 
     #[test]

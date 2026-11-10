@@ -7,6 +7,7 @@
 //! config entry.
 
 pub mod assemble;
+pub mod catalog;
 pub mod convert;
 pub mod error;
 pub mod ids;
@@ -14,8 +15,15 @@ pub mod transforms;
 pub mod upstream;
 
 pub use assemble::{Assembler, assemble};
+pub use catalog::{
+    Capabilities, Catalog, EffortLevel, EnrichMode, Model, ModelsDevData, ModelsDevSource, Pricing,
+    Reasoning, StaticModel, enrich_from_models_dev, filter_models, merge_static,
+    normalize_upstream,
+};
 pub use error::{ConvertError, UpstreamError};
-pub use transforms::{ModelTransforms, Transform, TransformConfig, TransformError, Transforms};
+pub use transforms::{
+    ModelTransforms, RawTransforms, Transform, TransformConfig, TransformError, Transforms,
+};
 pub use upstream::{EventStream, Upstream};
 
 /// The core format revision, bumped when the trait surface changes.

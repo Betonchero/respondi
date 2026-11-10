@@ -2,6 +2,7 @@
 #![warn(missing_docs)]
 //! OpenResponses-compatible local gateway.
 
+pub mod catalog;
 pub mod config;
 pub mod error;
 pub mod metrics;

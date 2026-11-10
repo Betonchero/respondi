@@ -26,6 +26,9 @@ All notable changes to this project are documented here. The format follows
 - User-configurable jq request transforms, inline or from `scripts_dir`, at
   the provider and model level with id-based overrides. Ready-to-use scripts
   are in `examples/transforms/`.
+- Optional `GET /v1/models` catalog extension with upstream discovery,
+  background refresh, static overrides, raw-response jq transforms, disk
+  caching, and opt-in models.dev enrichment.
 
 ### Changed
 

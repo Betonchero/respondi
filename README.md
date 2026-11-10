@@ -135,6 +135,89 @@ Every script is compiled at startup, and a failing script returns a
 `reasoning_effort = "max"`, which the OpenResponses schema cannot express
 directly; `deepseek-reasoning-effort.jq` maps the protocol's `xhigh` to it.
 
+### Model catalog (`GET /v1/models`)
+
+`GET /v1/models` is an optional extension. OpenResponses standardizes only
+`POST /v1/responses` and `POST /v1/responses/compact`, so this endpoint is not
+part of compliance. It uses the extended OpenAI model object popularized by
+Charm Hyper, which keeps the fields clients actually use:
+
+```json
+{
+  "object": "list",
+  "data": [{
+    "id": "deepseek-flash",
+    "object": "model",
+    "created": 0,
+    "owned_by": "respondi",
+    "display_name": "DeepSeek Flash",
+    "producer": "DeepSeek",
+    "context_window": 1000000,
+    "max_output_tokens": 384000,
+    "capabilities": {"vision": false, "tools": true, "structured_output": true},
+    "reasoning": {
+      "effort_levels": [{"value": "low", "display": "Low"}, {"value": "high", "display": "High"}],
+      "default_effort_level": "high"
+    },
+    "pricing": {"input": 0.33, "output": 1.31, "cache_hit": 0.03, "cache_create": 0.0}
+  }]
+}
+```
+
+The catalog is built at startup and refreshed in the background:
+
+1. `GET {upstream.base_url}{catalog.upstream_path}`, if the provider has one.
+2. Optional `catalog.transforms` jq scripts reshape the raw response.
+3. The normalizer maps common fields (`context_length`, `max_model_len`,
+   `inputTokenLimit`, `top_provider.max_completion_tokens`, `architecture`,
+   `supported_parameters`, `reasoning`, `pricing`, and more).
+4. Optional models.dev enrichment fills gaps.
+5. `catalog.static_models` overrides everything and is served even when the
+   upstream has no `/models`.
+
+```toml
+[catalog]
+enabled = true
+refresh_secs = 3600
+upstream_path = "/models"
+cache_dir = "/var/cache/respondi/catalog"
+
+[[catalog.transforms]]
+id = "openrouter"
+path = "openrouter-models.jq"
+
+[[catalog.static_models]]
+id = "deepseek-flash"
+display_name = "DeepSeek Flash"
+context_window = 1000000
+max_output_tokens = 384000
+reasoning_effort_levels = ["none", "low", "high", "max"]
+default_reasoning_effort = "high"
+
+[catalog.models_dev]
+enabled = true
+source = "catalog"
+provider = "deepseek"
+refresh_secs = 86400
+mode = "fill"
+```
+
+`catalog.transforms` are compiled at startup and run on the raw upstream JSON;
+a failure keeps the previous catalog. `scripts_dir` defaults to
+`upstream.scripts_dir`; [`examples/catalog/`](examples/catalog) has an
+OpenRouter example.
+
+models.dev is opt-in and MIT-licensed. `source = "catalog"` fetches about 675 KB
+gzipped and includes `cost` and `reasoning_options`; `source = "models"` is
+about 59 KB but has no pricing or effort levels. Set `provider` to the
+models.dev provider id so lookups match upstream model ids exactly. Use `path`
+to read a pinned local snapshot instead of fetching, and `aliases` when the
+upstream renames a model. When `cache_dir` is set, raw payloads are cached so
+restarts and offline runs keep the last good catalog.
+
+If `server.api_key` is set, `/v1/models` requires the same bearer token as the
+other routes. Set `catalog.enabled = false` to remove the route entirely.
+
 ## Compliance
 
 The official [OpenResponses compliance suite](../openresponses) passes against

@@ -37,8 +37,8 @@ pub enum UpstreamError {
     /// The provider returned a payload that could not be decoded.
     #[error("upstream protocol error: {0}")]
     Protocol(String),
-    /// A configured request transform failed.
-    #[error("request transform {name:?} failed: {message}")]
+    /// A configured transform failed.
+    #[error("transform {name:?} failed: {message}")]
     Transform {
         /// The transform id.
         name: String,
@@ -114,7 +114,7 @@ impl UpstreamError {
             Self::Timeout => "the upstream request timed out".to_owned(),
             Self::Unsupported(message) => message.clone(),
             Self::Transform { name, message } => {
-                format!("request transform {name:?} failed: {message}")
+                format!("transform {name:?} failed: {message}")
             }
         }
     }

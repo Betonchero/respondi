@@ -55,7 +55,7 @@ pub struct ModelTransforms {
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum TransformError {
     /// The transform could not be loaded or compiled.
-    #[error("request transform {name:?}: {message}")]
+    #[error("transform {name:?}: {message}")]
     Invalid {
         /// The transform id.
         name: String,
@@ -63,7 +63,7 @@ pub enum TransformError {
         message: String,
     },
     /// The transform failed while running.
-    #[error("request transform {name:?} failed: {message}")]
+    #[error("transform {name:?} failed: {message}")]
     Runtime {
         /// The transform id.
         name: String,
@@ -120,7 +120,7 @@ impl Transforms {
     pub fn apply(&self, model: &str, value: Value) -> Result<Value, TransformError> {
         let mut value = value;
         for transform in self.effective(model) {
-            value = run(transform, value)?;
+            value = run_object(transform, value)?;
         }
         Ok(value)
     }
@@ -139,6 +139,33 @@ impl Transforms {
             }
         }
         merged
+    }
+}
+
+/// An ordered set of transforms applied to a raw JSON document.
+///
+/// Unlike request transforms, the output may be an array or any other JSON
+/// value, which is useful for reshaping an upstream `/models` response.
+#[derive(Debug, Clone, Default)]
+pub struct RawTransforms {
+    transforms: Vec<ResolvedTransform>,
+}
+
+impl RawTransforms {
+    /// Load and validate every configured transform.
+    pub fn compile(transforms: &[Transform], scripts_dir: &Path) -> Result<Self, TransformError> {
+        Ok(Self {
+            transforms: resolve_all(transforms, scripts_dir)?,
+        })
+    }
+
+    /// Apply the transforms in order.
+    pub fn apply(&self, value: Value) -> Result<Value, TransformError> {
+        let mut value = value;
+        for transform in &self.transforms {
+            value = run(transform, value)?;
+        }
+        Ok(value)
     }
 }
 
@@ -218,6 +245,14 @@ fn validate(transform: &ResolvedTransform) -> Result<(), TransformError> {
     })
 }
 
+fn run_object(transform: &ResolvedTransform, value: Value) -> Result<Value, TransformError> {
+    let value = run(transform, value)?;
+    if !value.is_object() {
+        return Err(runtime(transform, "expected object output"));
+    }
+    Ok(value)
+}
+
 fn run(transform: &ResolvedTransform, value: Value) -> Result<Value, TransformError> {
     let input: Val = serde_json::from_value(value).map_err(|error| TransformError::Runtime {
         name: transform.id.clone(),
@@ -278,12 +313,7 @@ fn to_json(transform: &ResolvedTransform, value: Val) -> Result<Value, Transform
     let mut bytes = Vec::new();
     jaq_json::write::write(&mut bytes, &jaq_json::write::Pp::default(), 0, &value)
         .map_err(|error| runtime(transform, error.to_string()))?;
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|error| runtime(transform, error.to_string()))?;
-    if !value.is_object() {
-        return Err(runtime(transform, "expected object output"));
-    }
-    Ok(value)
+    serde_json::from_slice(&bytes).map_err(|error| runtime(transform, error.to_string()))
 }
 
 #[cfg(test)]
@@ -452,6 +482,20 @@ mod tests {
         let output = transforms.apply("m", json!({"model": "m"})).expect("apply");
         assert_eq!(output, json!({"model": "m", "reasoning_effort": "max"}));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn raw_transforms_allow_non_object_output() {
+        let transforms = RawTransforms::compile(
+            &[inline("entries", ".data | map({id: .id})")],
+            Path::new(""),
+        )
+        .expect("raw transforms");
+
+        let output = transforms
+            .apply(json!({"data": [{"id": "a"}, {"id": "b"}]}))
+            .expect("apply");
+        assert_eq!(output, json!([{"id": "a"}, {"id": "b"}]));
     }
 
     #[test]

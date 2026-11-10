@@ -22,6 +22,7 @@ async-trait = "0.1"
 axum = "0.8"
 bytes = "1"
 futures-util = "0.3"
+glob = "0.3"
 http-body-util = "0.1"
 jaq-core = "3.1"
 jaq-json = { version = "2.0", features = ["serde"] }

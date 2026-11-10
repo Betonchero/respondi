@@ -233,6 +233,7 @@ pub struct ModelsDevData {
     global: BTreeMap<String, Value>,
     aliases: BTreeMap<String, String>,
     producer: Option<String>,
+    vendors: BTreeMap<String, String>,
 }
 
 impl ModelsDevData {
@@ -258,6 +259,9 @@ impl ModelsDevData {
                 if let Some(models) = payload.get("models").and_then(Value::as_object) {
                     data.global = models.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
                 }
+                if let Some(providers) = payload.get("providers").and_then(Value::as_object) {
+                    data.vendors = vendor_names(providers);
+                }
                 if let Some(entry) = provider.and_then(|name| payload.get("providers")?.get(name)) {
                     data.producer = entry.get("name").and_then(Value::as_str).map(str::to_owned);
                     if let Some(models) = entry.get("models").and_then(Value::as_object) {
@@ -267,6 +271,9 @@ impl ModelsDevData {
                 }
             }
             ModelsDevSource::Api => {
+                if let Some(providers) = payload.as_object() {
+                    data.vendors = vendor_names(providers);
+                }
                 if let Some(entry) = provider.and_then(|name| payload.get(name)) {
                     data.producer = entry.get("name").and_then(Value::as_str).map(str::to_owned);
                     if let Some(models) = entry.get("models").and_then(Value::as_object) {
@@ -361,13 +368,8 @@ pub fn enrich_from_models_dev(models: &mut [Model], data: &ModelsDevData, mode: 
             merge_pricing(&mut model.pricing, pricing, mode);
         }
 
-        if let Some(producer) = &data.producer {
-            set(&mut model.producer, producer.clone(), mode);
-        } else if let Some(canonical) = entry.get("canonical_model_id").and_then(Value::as_str)
-            && let Some(lab) = canonical.split('/').next()
-            && !lab.is_empty()
-        {
-            set(&mut model.producer, lab.to_owned(), mode);
+        if let Some(producer) = producer_for(data, entry, &model.id) {
+            set(&mut model.producer, producer, mode);
         }
     }
 }
@@ -735,6 +737,33 @@ fn merge_pricing(target: &mut Option<Pricing>, source: Pricing, mode: EnrichMode
     }
 }
 
+fn vendor_names(providers: &serde_json::Map<String, Value>) -> BTreeMap<String, String> {
+    providers
+        .iter()
+        .filter_map(|(id, provider)| {
+            let name = provider.get("name").and_then(Value::as_str)?;
+            Some((id.clone(), name.to_owned()))
+        })
+        .collect()
+}
+
+fn producer_for(data: &ModelsDevData, entry: &Value, model_id: &str) -> Option<String> {
+    let canonical = entry.get("canonical_model_id").and_then(Value::as_str);
+    let namespaced = canonical.or_else(|| model_id.contains('/').then_some(model_id));
+    if let Some(id) = namespaced
+        && let Some(prefix) = id.split('/').next()
+        && !prefix.is_empty()
+    {
+        return Some(
+            data.vendors
+                .get(prefix)
+                .cloned()
+                .unwrap_or_else(|| prefix.to_owned()),
+        );
+    }
+    data.producer.clone()
+}
+
 fn set<T>(slot: &mut Option<T>, value: T, mode: EnrichMode) {
     if mode == EnrichMode::Override || slot.is_none() {
         *slot = Some(value);
@@ -1057,6 +1086,36 @@ mod tests {
             models[0].display_name.as_deref(),
             Some("DeepSeek V4.1 Flash")
         );
+    }
+
+    #[test]
+    fn models_dev_producer_uses_canonical_vendor_not_aggregator() {
+        let payload = json!({
+            "providers": {
+                "anthropic": {"name": "Anthropic", "models": {}},
+                "openrouter": {
+                    "name": "OpenRouter",
+                    "models": {
+                        "anthropic/claude-fable-5.2": {
+                            "id": "anthropic/claude-fable-5.2",
+                            "name": "Claude Fable 5.2",
+                            "canonical_model_id": "anthropic/claude-fable-5-2"
+                        }
+                    }
+                }
+            },
+            "models": {}
+        });
+        let data = ModelsDevData::from_payload(
+            &payload,
+            ModelsDevSource::Catalog,
+            Some("openrouter"),
+            BTreeMap::new(),
+        );
+        let mut models = vec![Model::new("anthropic/claude-fable-5.2", "respondi")];
+
+        enrich_from_models_dev(&mut models, &data, EnrichMode::Fill);
+        assert_eq!(models[0].producer.as_deref(), Some("Anthropic"));
     }
 
     #[test]

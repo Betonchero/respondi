@@ -37,6 +37,14 @@ pub enum UpstreamError {
     /// The provider returned a payload that could not be decoded.
     #[error("upstream protocol error: {0}")]
     Protocol(String),
+    /// A configured request transform failed.
+    #[error("request transform {name:?} failed: {message}")]
+    Transform {
+        /// The transform id.
+        name: String,
+        /// A human-readable explanation.
+        message: String,
+    },
 }
 
 impl UpstreamError {
@@ -64,6 +72,7 @@ impl UpstreamError {
             },
             Self::Timeout => 504,
             Self::Network(_) | Self::Protocol(_) => 502,
+            Self::Transform { .. } => 500,
         }
     }
 
@@ -83,7 +92,7 @@ impl UpstreamError {
                 },
             },
             Self::Timeout => "timeout",
-            Self::Network(_) | Self::Protocol(_) => "server_error",
+            Self::Network(_) | Self::Protocol(_) | Self::Transform { .. } => "server_error",
         }
     }
 
@@ -104,6 +113,9 @@ impl UpstreamError {
             | Self::Protocol(message) => message.clone(),
             Self::Timeout => "the upstream request timed out".to_owned(),
             Self::Unsupported(message) => message.clone(),
+            Self::Transform { name, message } => {
+                format!("request transform {name:?} failed: {message}")
+            }
         }
     }
 
@@ -171,6 +183,17 @@ mod tests {
             UpstreamError::Protocol("bad".to_owned()).code(),
             "server_error"
         );
+    }
+
+    #[test]
+    fn maps_transform_failures_to_server_errors() {
+        let error = UpstreamError::Transform {
+            name: "effort".to_owned(),
+            message: "produced no output".to_owned(),
+        };
+        assert_eq!(error.http_status(), 500);
+        assert_eq!(error.code(), "server_error");
+        assert!(error.client_message().contains("effort"));
     }
 
     #[test]

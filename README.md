@@ -63,6 +63,7 @@ default. Environment variables override the file:
 | Variable | Overrides |
 |---|---|
 | `RESPONDI_BIND` | `server.bind` |
+| `RESPONDI_SCRIPTS_DIR` | `upstream.scripts_dir` |
 | `RUST_LOG` | `logging.level` |
 
 Secrets use `env:NAME` values so they stay out of the file:
@@ -95,6 +96,41 @@ upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
 with linear backoff. Requests beyond `max_concurrent_requests` receive a
 `too_many_requests` error. Each request gets an `x-request-id` response header,
 and completion logs include the status and latency.
+
+### Request transforms
+
+Providers differ in small ways: a field name, an enum value, a wrapper object.
+jq transforms rewrite the encoded request body at the last step before it is
+sent upstream. Each transform has a unique `id` and exactly one of `script`
+(inline) or `path` (a file, absolute or relative to `scripts_dir`).
+
+```toml
+[upstream]
+scripts_dir = "scripts"
+
+[[upstream.request_transforms]]
+id = "effort"
+script = 'if .reasoning_effort == "xhigh" then .reasoning_effort = "max" else . end'
+
+[[upstream.request_transforms]]
+id = "thinking"
+path = "thinking.jq"
+```
+
+Model-level transforms override provider transforms with the same `id` and
+append any new ones, so the most specific definition wins while provider order
+is preserved:
+
+```toml
+[[upstream.models."deepseek-flash".request_transforms]]
+id = "effort"
+script = '.reasoning_effort = "max"'
+```
+
+Every script is compiled at startup, and a failing script returns a
+`server_error` naming the transform. DeepSeek, for example, accepts
+`reasoning_effort = "max"`, which the OpenResponses schema cannot express
+directly; the transform above maps the protocol's `xhigh` to it.
 
 ## Compliance
 

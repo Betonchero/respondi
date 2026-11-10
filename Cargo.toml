@@ -23,6 +23,9 @@ axum = "0.8"
 bytes = "1"
 futures-util = "0.3"
 http-body-util = "0.1"
+jaq-core = "3.1"
+jaq-json = { version = "2.0", features = ["serde"] }
+jaq-std = "3.0"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

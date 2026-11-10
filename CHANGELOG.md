@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format follows
 - Deterministic mock upstream (`respondi-mock-upstream`) and
   `make compliance-mock` for running the HTTP compliance suite without a
   provider key.
+- User-configurable jq request transforms, inline or from `scripts_dir`, at
+  the provider and model level with id-based overrides.
 
 ### Known limitations
 

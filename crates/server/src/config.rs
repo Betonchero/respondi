@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use respondi_core::TransformConfig;
 use serde::Deserialize;
 
 /// The full gateway configuration.
@@ -92,6 +93,12 @@ pub struct Upstream {
     /// The base delay between retries, in milliseconds.
     #[serde(default = "default_retry_backoff_ms")]
     pub retry_backoff_ms: u64,
+    /// Directory used to resolve relative transform paths.
+    #[serde(default)]
+    pub scripts_dir: String,
+    /// jq transforms applied to the encoded request body.
+    #[serde(flatten, default)]
+    pub request_transforms: TransformConfig,
 }
 
 impl Default for Upstream {
@@ -106,6 +113,8 @@ impl Default for Upstream {
             connect_timeout_secs: default_connect_timeout_secs(),
             retry_attempts: default_retry_attempts(),
             retry_backoff_ms: default_retry_backoff_ms(),
+            scripts_dir: String::new(),
+            request_transforms: TransformConfig::default(),
         }
     }
 }
@@ -224,9 +233,9 @@ pub enum ConfigError {
 
 /// Load configuration from `path`, or defaults when it is `None`.
 ///
-/// `RESPONDI_BIND` overrides `server.bind`; `RUST_LOG` overrides
-/// `logging.level`. Secrets written as `env:NAME` are read from the
-/// environment.
+/// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_SCRIPTS_DIR` overrides
+/// `upstream.scripts_dir`; `RUST_LOG` overrides `logging.level`. Secrets
+/// written as `env:NAME` are read from the environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
         Some(path) => {
@@ -246,6 +255,11 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         && !bind.is_empty()
     {
         config.server.bind = bind;
+    }
+    if let Ok(dir) = std::env::var("RESPONDI_SCRIPTS_DIR")
+        && !dir.is_empty()
+    {
+        config.upstream.scripts_dir = dir;
     }
     if let Ok(level) = std::env::var("RUST_LOG")
         && !level.is_empty()
@@ -328,5 +342,75 @@ mod tests {
             config.resolve_secrets(),
             Err(ConfigError::Secret { .. })
         ));
+    }
+
+    #[test]
+    fn parses_provider_and_model_request_transforms() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstream]
+            kind = "openai-chat"
+            scripts_dir = "scripts"
+
+            [[upstream.request_transforms]]
+            id = "effort"
+            script = '.reasoning_effort = "max"'
+
+            [[upstream.request_transforms]]
+            id = "thinking"
+            path = "thinking.jq"
+
+            [[upstream.models."deepseek-flash".request_transforms]]
+            id = "effort"
+            script = '.reasoning_effort = "high"'
+            "#,
+        )
+        .expect("config");
+
+        assert_eq!(config.upstream.scripts_dir, "scripts");
+        let provider = &config.upstream.request_transforms.request_transforms;
+        assert_eq!(provider.len(), 2);
+        assert_eq!(provider[0].id, "effort");
+        assert_eq!(
+            provider[0].script.as_deref(),
+            Some(".reasoning_effort = \"max\"")
+        );
+        assert_eq!(provider[1].id, "thinking");
+        assert_eq!(provider[1].path.as_deref(), Some("thinking.jq"));
+
+        let model = config
+            .upstream
+            .request_transforms
+            .models
+            .get("deepseek-flash")
+            .expect("model transforms");
+        assert_eq!(model.request_transforms.len(), 1);
+        assert_eq!(model.request_transforms[0].id, "effort");
+    }
+
+    #[test]
+    fn duplicate_transform_ids_are_rejected_at_startup() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstream]
+            kind = "openai-chat"
+
+            [[upstream.request_transforms]]
+            id = "same"
+            script = "."
+
+            [[upstream.request_transforms]]
+            id = "same"
+            script = "."
+            "#,
+        )
+        .expect("config");
+
+        let error = respondi_core::Transforms::compile(
+            &config.upstream.request_transforms,
+            std::path::Path::new(""),
+        )
+        .expect_err("duplicate ids");
+        assert_eq!(error.name(), "same");
     }
 }

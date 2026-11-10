@@ -1,8 +1,9 @@
 # respondi configuration.
 #
 # Copy to `respondi.toml` and edit. Environment variables override the file:
-#   RESPONDI_BIND   -> server.bind
-#   RUST_LOG        -> logging.level
+#   RESPONDI_BIND        -> server.bind
+#   RESPONDI_SCRIPTS_DIR -> upstream.scripts_dir
+#   RUST_LOG             -> logging.level
 # Secrets should be written as `env:NAME` so they stay out of the file.
 
 [server]
@@ -28,6 +29,26 @@ connect_timeout_secs = 10
 # Retry transient failures (timeouts, connection errors, 408/429/5xx).
 retry_attempts = 2
 retry_backoff_ms = 250
+# Directory used to resolve relative `path` values in request transforms.
+scripts_dir = "scripts"
+
+# Optional jq transforms run on the encoded request body just before it is sent
+# upstream. Each transform needs a unique `id` and exactly one of `script` or
+# `path`. Model transforms with the same id replace the provider transform;
+# model-only transforms are appended.
+#
+# [[upstream.request_transforms]]
+# id = "effort"
+# script = '.reasoning_effort = "max"'
+#
+# [[upstream.request_transforms]]
+# id = "thinking"
+# path = "thinking.jq"
+#
+# # Override the provider "effort" transform for one model.
+# [[upstream.models."deepseek-flash".request_transforms]]
+# id = "effort"
+# script = '.reasoning_effort = "high"'
 
 [logging]
 level = "info"

@@ -10,10 +10,12 @@ pub mod assemble;
 pub mod convert;
 pub mod error;
 pub mod ids;
+pub mod transforms;
 pub mod upstream;
 
 pub use assemble::{Assembler, assemble};
 pub use error::{ConvertError, UpstreamError};
+pub use transforms::{ModelTransforms, Transform, TransformConfig, TransformError, Transforms};
 pub use upstream::{EventStream, Upstream};
 
 /// The core format revision, bumped when the trait surface changes.

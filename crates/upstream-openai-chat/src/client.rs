@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, future, stream};
-use respondi_core::{EventStream, Upstream, UpstreamError};
+use respondi_core::{EventStream, Transforms, Upstream, UpstreamError};
 use respondi_ir::{Event, Request, Response};
 
 use crate::config::Config;
@@ -12,6 +12,7 @@ use crate::config::Config;
 pub struct OpenAiChat {
     config: Config,
     client: reqwest::Client,
+    transforms: Transforms,
 }
 
 impl OpenAiChat {
@@ -22,7 +23,12 @@ impl OpenAiChat {
             .timeout(config.timeout)
             .build()
             .map_err(|error| UpstreamError::Network(error.to_string()))?;
-        Ok(Self { config, client })
+        let transforms = Transforms::compile(&config.request_transforms, &config.scripts_dir)?;
+        Ok(Self {
+            config,
+            client,
+            transforms,
+        })
     }
 
     /// The configuration this client was built with.
@@ -87,6 +93,7 @@ impl Upstream for OpenAiChat {
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode(&request, &model, self.config.max_tokens_field)?;
+        let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!(
             "{}/chat/completions",
@@ -121,6 +128,7 @@ impl Upstream for OpenAiChat {
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode(&request, &model, self.config.max_tokens_field)?;
+        let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!(
             "{}/chat/completions",

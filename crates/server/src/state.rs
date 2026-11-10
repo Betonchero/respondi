@@ -103,6 +103,8 @@ fn build_upstream(config: &Config) -> Result<OpenAiChat, ConfigError> {
         connect_timeout: config.upstream.connect_timeout(),
         retry_attempts: config.upstream.retry_attempts,
         retry_backoff: config.upstream.retry_backoff(),
+        scripts_dir: config.upstream.scripts_dir.clone().into(),
+        request_transforms: config.upstream.request_transforms.clone(),
     })
     .map_err(|error| ConfigError::Invalid {
         field: "upstream".to_owned(),

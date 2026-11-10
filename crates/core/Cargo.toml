@@ -11,8 +11,12 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 futures-util.workspace = true
+jaq-core.workspace = true
+jaq-json.workspace = true
+jaq-std.workspace = true
 respondi-ir = { path = "../ir" }
 respondi-protocol = { path = "../protocol" }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

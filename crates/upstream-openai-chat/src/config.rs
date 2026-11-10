@@ -1,6 +1,9 @@
 //! OpenAI Chat Completions adapter configuration.
 
+use std::path::PathBuf;
 use std::time::Duration;
+
+use respondi_core::TransformConfig;
 
 /// The request field used to cap output tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +54,10 @@ pub struct Config {
     pub retry_attempts: u32,
     /// The base delay between retries.
     pub retry_backoff: Duration,
+    /// Directory used to resolve relative transform paths.
+    pub scripts_dir: PathBuf,
+    /// jq transforms applied to the encoded request body.
+    pub request_transforms: TransformConfig,
 }
 
 impl Default for Config {
@@ -64,6 +71,8 @@ impl Default for Config {
             connect_timeout: Duration::from_secs(10),
             retry_attempts: 2,
             retry_backoff: Duration::from_millis(250),
+            scripts_dir: PathBuf::new(),
+            request_transforms: TransformConfig::default(),
         }
     }
 }

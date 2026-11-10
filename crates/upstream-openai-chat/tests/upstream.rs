@@ -1,7 +1,8 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use respondi_core::{Upstream, UpstreamError};
+use respondi_core::{Transform, TransformConfig, Upstream, UpstreamError};
 use respondi_ir::{
     Event, Finish, Item, Message, Part, ReasoningEffort, Request, Role, TextFormat, Tool, ToolCall,
     ToolChoice, ToolMode, ToolOutput,
@@ -11,7 +12,7 @@ use respondi_upstream_openai_chat::{
     stream::{ChatStreamDecoder, SseParser},
 };
 use serde_json::json;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn base_request() -> Request {
@@ -505,6 +506,24 @@ fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> Open
         connect_timeout: Duration::from_secs(2),
         retry_attempts,
         retry_backoff: Duration::from_millis(1),
+        scripts_dir: PathBuf::new(),
+        request_transforms: TransformConfig::default(),
+    })
+    .expect("client")
+}
+
+fn client_with_transforms(base_url: String, request_transforms: TransformConfig) -> OpenAiChat {
+    OpenAiChat::new(Config {
+        base_url,
+        api_key: Some("test-key".to_owned()),
+        default_model: "gpt-default".to_owned(),
+        max_tokens_field: MaxTokensField::MaxCompletionTokens,
+        timeout: Duration::from_secs(5),
+        connect_timeout: Duration::from_secs(2),
+        retry_attempts: 0,
+        retry_backoff: Duration::from_millis(1),
+        scripts_dir: PathBuf::new(),
+        request_transforms,
     })
     .expect("client")
 }
@@ -535,6 +554,45 @@ async fn completes_against_a_mock_upstream() {
     assert!(
         matches!(&response.items[0], Item::Message(message) if message.role == Role::Assistant)
     );
+}
+
+#[tokio::test]
+async fn applies_request_transforms_to_the_upstream_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_partial_json(json!({"reasoning_effort": "max"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_1",
+            "model": "gpt-upstream",
+            "choices": [{
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut request = base_request();
+    request.reasoning_effort = Some(ReasoningEffort::XHigh);
+
+    let transforms = TransformConfig {
+        request_transforms: vec![Transform {
+            id: "effort".to_owned(),
+            script: Some(
+                r#"if .reasoning_effort == "xhigh" then .reasoning_effort = "max" else . end"#
+                    .to_owned(),
+            ),
+            path: None,
+        }],
+        models: Default::default(),
+    };
+
+    let response = client_with_transforms(server.uri(), transforms)
+        .complete(request)
+        .await
+        .expect("completion");
+    assert_eq!(response.model, "gpt-upstream");
 }
 
 #[tokio::test]

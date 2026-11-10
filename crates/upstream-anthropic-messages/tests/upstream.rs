@@ -522,9 +522,10 @@ fn stream_decoder_emits_thinking_signature_and_tool_call() {
         .on_data(r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_1"}}"#)
         .expect("signature");
     assert_eq!(events, vec![Event::ReasoningSignature("sig_1".to_owned())]);
-    decoder
+    let events = decoder
         .on_data(r#"{"type":"content_block_stop","index":0}"#)
         .expect("thinking stop");
+    assert_eq!(events, vec![Event::ReasoningEnd]);
 
     let events = decoder
         .on_data(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}}"#)
@@ -574,6 +575,43 @@ fn stream_decoder_emits_thinking_signature_and_tool_call() {
         .expect("message delta");
 
     assert_eq!(decoder.finalize(), vec![Event::Finish(Finish::ToolCalls)]);
+}
+
+#[test]
+fn stream_decoder_ends_each_thinking_block() {
+    let mut decoder = MessageStreamDecoder::new();
+    let events = decoder
+        .on_data(r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#)
+        .expect("first thinking start");
+    assert!(events.is_empty());
+    let events = decoder
+        .on_data(r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_1"}}"#)
+        .expect("first signature");
+    assert_eq!(events, vec![Event::ReasoningSignature("sig_1".to_owned())]);
+    let events = decoder
+        .on_data(r#"{"type":"content_block_stop","index":0}"#)
+        .expect("first stop");
+    assert_eq!(events, vec![Event::ReasoningEnd]);
+
+    let events = decoder
+        .on_data(r#"{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"","signature":""}}"#)
+        .expect("second thinking start");
+    assert!(events.is_empty());
+    let events = decoder
+        .on_data(r#"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"plan"}}"#)
+        .expect("second thinking");
+    assert_eq!(
+        events,
+        vec![Event::ReasoningSummaryDelta("plan".to_owned())]
+    );
+    let events = decoder
+        .on_data(r#"{"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"sig_2"}}"#)
+        .expect("second signature");
+    assert_eq!(events, vec![Event::ReasoningSignature("sig_2".to_owned())]);
+    let events = decoder
+        .on_data(r#"{"type":"content_block_stop","index":1}"#)
+        .expect("second stop");
+    assert_eq!(events, vec![Event::ReasoningEnd]);
 }
 
 #[test]

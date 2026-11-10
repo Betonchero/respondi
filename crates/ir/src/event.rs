@@ -42,6 +42,8 @@ pub enum Event {
     ReasoningSummaryDelta(String),
     /// An opaque signature that preserves provider reasoning state.
     ReasoningSignature(String),
+    /// The current reasoning item is complete.
+    ReasoningEnd,
     /// Token usage became available.
     Usage(Usage),
     /// Generation finished.

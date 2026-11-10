@@ -114,6 +114,7 @@ impl Assembler {
             Event::ReasoningDelta(text) => self.on_reasoning_delta(text),
             Event::ReasoningSummaryDelta(text) => self.on_reasoning_summary_delta(text),
             Event::ReasoningSignature(signature) => self.on_reasoning_signature(signature),
+            Event::ReasoningEnd => self.close_reasoning(),
             Event::TextDelta(text) => self.on_text_delta(text),
             Event::ToolCallStart { index, id, name } => self.on_tool_start(index, id, name),
             Event::ToolCallDelta { index, arguments } => self.on_tool_delta(index, arguments),
@@ -262,7 +263,7 @@ impl Assembler {
         let item_id = ids::reasoning_id();
         let item = ItemField::Reasoning {
             id: item_id.clone(),
-            content: Some(Vec::new()),
+            content: None,
             summary: Vec::new(),
             encrypted_content: None,
         };

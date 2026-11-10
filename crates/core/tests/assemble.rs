@@ -293,6 +293,43 @@ async fn assembles_reasoning_signatures_as_encrypted_content() {
 }
 
 #[tokio::test]
+async fn assembles_separate_reasoning_items_per_block() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ReasoningSummaryDelta("first".to_owned())),
+        Ok(Event::ReasoningSignature("sig_1".to_owned())),
+        Ok(Event::ReasoningEnd),
+        Ok(Event::ReasoningSummaryDelta("second".to_owned())),
+        Ok(Event::ReasoningSignature("sig_2".to_owned())),
+        Ok(Event::ReasoningEnd),
+        Ok(Event::TextDelta("answer".to_owned())),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    let response = final_response(&events);
+    assert_eq!(response.output.len(), 3);
+    match (&response.output[0], &response.output[1]) {
+        (
+            ItemField::Reasoning {
+                encrypted_content: first,
+                ..
+            },
+            ItemField::Reasoning {
+                encrypted_content: second,
+                ..
+            },
+        ) => {
+            assert_eq!(first.as_deref(), Some("sig_1"));
+            assert_eq!(second.as_deref(), Some("sig_2"));
+        }
+        other => panic!("expected reasoning items, got {other:?}"),
+    }
+    assert!(matches!(response.output[2], ItemField::Message { .. }));
+    assert_sequence_numbers(&events);
+}
+
+#[tokio::test]
 async fn assembles_an_incomplete_response() {
     let events = collect(vec![
         Ok(Event::Start),

@@ -184,7 +184,14 @@ impl MessageStreamDecoder {
 
         let mut events = Vec::new();
         for (index, state) in std::mem::take(&mut self.blocks) {
-            if state.kind != "tool_use" || state.stopped {
+            if state.stopped {
+                continue;
+            }
+            if state.kind == "thinking" || state.kind == "redacted_thinking" {
+                events.push(Event::ReasoningEnd);
+                continue;
+            }
+            if state.kind != "tool_use" {
                 continue;
             }
             let id = state.id.unwrap_or_else(|| format!("toolu_{index}"));
@@ -298,27 +305,39 @@ impl MessageStreamDecoder {
     }
 
     fn on_block_stop(&mut self, index: usize, events: &mut Vec<Event>) {
-        let (started, id, name, arguments) = {
+        let (kind, started, id, name, arguments) = {
             let Some(state) = self.blocks.get_mut(&index) else {
                 return;
             };
-            if state.kind != "tool_use" || state.stopped {
+            if state.stopped {
                 return;
             }
             state.stopped = true;
-            let started = state.started;
-            state.started = true;
+            (
+                state.kind.clone(),
+                state.started,
+                state.id.clone(),
+                state.name.clone(),
+                state.arguments.clone(),
+            )
+        };
 
-            let Some(id) = state.id.clone() else {
-                return;
-            };
-            let name = state.name.clone().unwrap_or_default();
-            let arguments = if state.arguments.is_empty() {
-                "{}".to_owned()
-            } else {
-                state.arguments.clone()
-            };
-            (started, id, name, arguments)
+        if kind == "thinking" || kind == "redacted_thinking" {
+            events.push(Event::ReasoningEnd);
+            return;
+        }
+        if kind != "tool_use" {
+            return;
+        }
+
+        let Some(id) = id else {
+            return;
+        };
+        let name = name.unwrap_or_default();
+        let arguments = if arguments.is_empty() {
+            "{}".to_owned()
+        } else {
+            arguments
         };
 
         if !started {

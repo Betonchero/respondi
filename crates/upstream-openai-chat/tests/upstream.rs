@@ -120,6 +120,79 @@ fn encodes_a_full_chat_request() {
 }
 
 #[test]
+fn replays_reasoning_content_on_the_assistant_message() {
+    let request = Request {
+        input: vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("hello".to_owned())],
+                phase: None,
+            }),
+            Item::Reasoning(respondi_ir::Reasoning {
+                id: None,
+                content: vec!["first".to_owned(), "second".to_owned()],
+                summary: vec!["summary".to_owned()],
+                encrypted_content: None,
+            }),
+            Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("hi".to_owned())],
+                phase: None,
+            }),
+        ],
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let messages = encoded["messages"].as_array().expect("messages");
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant message");
+    assert_eq!(
+        assistant["reasoning_details"],
+        json!([
+            {"type": "reasoning.text", "text": "first"},
+            {"type": "reasoning.text", "text": "second"},
+            {"type": "reasoning.summary", "text": "summary"},
+        ])
+    );
+}
+
+#[test]
+fn replays_reasoning_content_before_a_tool_call() {
+    let request = Request {
+        input: vec![
+            Item::Reasoning(respondi_ir::Reasoning {
+                id: None,
+                content: vec!["thinking".to_owned()],
+                summary: Vec::new(),
+                encrypted_content: None,
+            }),
+            Item::ToolCall(ToolCall {
+                id: None,
+                call_id: "call_1".to_owned(),
+                name: "lookup".to_owned(),
+                arguments: "{}".to_owned(),
+            }),
+        ],
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let messages = encoded["messages"].as_array().expect("messages");
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant message");
+    assert_eq!(
+        assistant["reasoning_details"],
+        json!([{"type": "reasoning.text", "text": "thinking"}])
+    );
+    assert_eq!(assistant["tool_calls"][0]["id"], "call_1");
+}
+
+#[test]
 fn caps_output_with_max_completion_tokens() {
     let mut request = base_request();
     request.max_output_tokens = Some(64);
@@ -338,6 +411,33 @@ fn decodes_reasoning_details_as_a_fallback() {
     match &decoded.items[0] {
         Item::Reasoning(reasoning) => {
             assert_eq!(reasoning.content, vec!["First step.\n\nSecond step."]);
+            assert!(reasoning.summary.is_empty());
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[test]
+fn decodes_reasoning_summary_details_separately() {
+    let payload = json!({
+        "choices": [{
+            "message": {
+                "role": "assistant",
+                "content": "four",
+                "reasoning_details": [
+                    {"type": "reasoning.summary", "text": "short summary"},
+                    {"type": "reasoning.text", "text": "raw trace"}
+                ]
+            },
+            "finish_reason": "stop"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
+    match &decoded.items[0] {
+        Item::Reasoning(reasoning) => {
+            assert_eq!(reasoning.content, vec!["raw trace"]);
+            assert_eq!(reasoning.summary, vec!["short summary"]);
         }
         other => panic!("expected reasoning item, got {other:?}"),
     }

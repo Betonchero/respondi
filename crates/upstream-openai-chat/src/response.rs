@@ -93,13 +93,8 @@ pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamEr
         .ok_or_else(|| UpstreamError::Protocol("upstream returned no choices".to_owned()))?;
 
     let mut items = Vec::new();
-    if let Some(text) = reasoning_text(&choice.message) {
-        items.push(Item::Reasoning(Reasoning {
-            id: None,
-            content: vec![text],
-            summary: Vec::new(),
-            encrypted_content: None,
-        }));
+    if let Some(reasoning) = reasoning_item(&choice.message) {
+        items.push(Item::Reasoning(reasoning));
     }
 
     let mut parts = Vec::new();
@@ -168,7 +163,7 @@ pub fn decode_error(status: u16, bytes: &[u8]) -> UpstreamError {
     }
 }
 
-fn reasoning_text(message: &ChatResponseMessage) -> Option<String> {
+fn reasoning_item(message: &ChatResponseMessage) -> Option<Reasoning> {
     // `reasoning_content` is the de facto Chat Completions field; OpenRouter
     // instead backports the Responses-style `reasoning` fields.
     if let Some(text) = message
@@ -176,25 +171,57 @@ fn reasoning_text(message: &ChatResponseMessage) -> Option<String> {
         .as_deref()
         .filter(|text| !text.trim().is_empty())
     {
-        return Some(text.to_owned());
+        return Some(Reasoning {
+            id: None,
+            content: vec![text.to_owned()],
+            summary: Vec::new(),
+            encrypted_content: None,
+        });
     }
     if let Some(text) = message
         .reasoning
         .as_deref()
         .filter(|text| !text.trim().is_empty())
     {
-        return Some(text.to_owned());
+        return Some(Reasoning {
+            id: None,
+            content: vec![text.to_owned()],
+            summary: Vec::new(),
+            encrypted_content: None,
+        });
     }
 
     let details = message.reasoning_details.as_ref()?;
-    let text = details
+    let content = join_detail_text(details, false);
+    let summary = join_detail_text(details, true);
+    if content.is_empty() && summary.is_empty() {
+        return None;
+    }
+
+    Some(Reasoning {
+        id: None,
+        content: if content.is_empty() {
+            Vec::new()
+        } else {
+            vec![content]
+        },
+        summary: if summary.is_empty() {
+            Vec::new()
+        } else {
+            vec![summary]
+        },
+        encrypted_content: None,
+    })
+}
+
+fn join_detail_text(details: &[ChatReasoningDetail], summary: bool) -> String {
+    details
         .iter()
+        .filter(|detail| (detail.type_.as_deref() == Some("reasoning.summary")) == summary)
         .filter_map(|detail| detail.text.as_deref())
         .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
-        .join("\n\n");
-
-    (!text.is_empty()).then_some(text)
+        .join("\n\n")
 }
 
 pub(crate) fn usage_from_chat(usage: ChatUsage) -> Usage {

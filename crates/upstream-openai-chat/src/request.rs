@@ -2,7 +2,7 @@
 
 use respondi_core::UpstreamError;
 use respondi_ir::{
-    Item, Message, Part, Request, Role, TextFormat, Tool, ToolCall, ToolChoice, ToolMode,
+    Item, Message, Part, Reasoning, Request, Role, TextFormat, Tool, ToolCall, ToolChoice, ToolMode,
 };
 use serde_json::{Map, Value, json};
 
@@ -88,6 +88,7 @@ fn reject_unsupported(request: &Request) -> Result<(), UpstreamError> {
 
 fn encode_messages(request: &Request) -> Result<Vec<Value>, UpstreamError> {
     let mut messages = Vec::new();
+    let mut pending_reasoning = Vec::new();
 
     if let Some(instructions) = &request.instructions {
         messages.push(json!({
@@ -99,19 +100,30 @@ fn encode_messages(request: &Request) -> Result<Vec<Value>, UpstreamError> {
     for item in &request.input {
         match item {
             Item::Message(message) => {
-                messages.push(encode_message(message)?);
+                if message.role == Role::Assistant {
+                    messages.push(encode_message(
+                        message,
+                        std::mem::take(&mut pending_reasoning),
+                    )?);
+                } else {
+                    flush_reasoning(&mut messages, &mut pending_reasoning);
+                    messages.push(encode_message(message, Vec::new())?);
+                }
             }
             Item::ToolCall(call) => {
-                attach_tool_call(&mut messages, call);
+                attach_tool_call(&mut messages, call, std::mem::take(&mut pending_reasoning));
             }
             Item::ToolOutput(output) => {
+                flush_reasoning(&mut messages, &mut pending_reasoning);
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": output.call_id,
                     "content": encode_text_parts(&output.parts)?,
                 }));
             }
-            Item::Reasoning(_) => {}
+            Item::Reasoning(reasoning) => {
+                pending_reasoning.extend(encode_reasoning_details(reasoning));
+            }
             Item::Compaction(_) => {
                 return Err(UpstreamError::unsupported(
                     "compaction input is not supported",
@@ -125,20 +137,60 @@ fn encode_messages(request: &Request) -> Result<Vec<Value>, UpstreamError> {
         }
     }
 
+    flush_reasoning(&mut messages, &mut pending_reasoning);
     Ok(messages)
 }
 
-fn encode_message(message: &Message) -> Result<Value, UpstreamError> {
-    Ok(json!({
-        "role": role_name(message.role),
-        "content": encode_content(&message.parts)?,
-    }))
+fn encode_reasoning_details(reasoning: &Reasoning) -> Vec<Value> {
+    let mut details = Vec::new();
+    for text in &reasoning.content {
+        if !text.is_empty() {
+            details.push(json!({"type": "reasoning.text", "text": text}));
+        }
+    }
+    for text in &reasoning.summary {
+        if !text.is_empty() {
+            details.push(json!({"type": "reasoning.summary", "text": text}));
+        }
+    }
+    details
 }
 
-fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall) {
+fn flush_reasoning(messages: &mut Vec<Value>, pending: &mut Vec<Value>) {
+    if pending.is_empty() {
+        return;
+    }
+    messages.push(json!({
+        "role": "assistant",
+        "content": Value::Null,
+        "reasoning_details": std::mem::take(pending),
+    }));
+}
+
+fn encode_message(message: &Message, reasoning: Vec<Value>) -> Result<Value, UpstreamError> {
+    let mut encoded = json!({
+        "role": role_name(message.role),
+        "content": encode_content(&message.parts)?,
+    });
+    if !reasoning.is_empty() {
+        encoded["reasoning_details"] = Value::Array(reasoning);
+    }
+    Ok(encoded)
+}
+
+fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall, reasoning: Vec<Value>) {
     if let Some(last) = messages.last_mut() {
         let is_assistant = last.get("role").and_then(Value::as_str) == Some("assistant");
         if is_assistant {
+            if !reasoning.is_empty() {
+                match last
+                    .get_mut("reasoning_details")
+                    .and_then(Value::as_array_mut)
+                {
+                    Some(details) => details.extend(reasoning),
+                    None => last["reasoning_details"] = Value::Array(reasoning),
+                }
+            }
             match last.get_mut("tool_calls").and_then(Value::as_array_mut) {
                 Some(calls) => {
                     calls.push(encode_tool_call(call));
@@ -152,11 +204,15 @@ fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall) {
         }
     }
 
-    messages.push(json!({
+    let mut encoded = json!({
         "role": "assistant",
         "content": Value::Null,
         "tool_calls": [encode_tool_call(call)],
-    }));
+    });
+    if !reasoning.is_empty() {
+        encoded["reasoning_details"] = Value::Array(reasoning);
+    }
+    messages.push(encoded);
 }
 
 fn encode_tool_call(call: &ToolCall) -> Value {

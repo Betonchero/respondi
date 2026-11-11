@@ -97,8 +97,15 @@ renames or removal. Never add a new client-facing cache API.
   encrypted reasoning through `openai-chat`, which is text-only. An adapter
   that replays its own signature may resend the summary that came with it:
   Anthropic pairs it with the signature as `thinking` text, while Gemini's
-  `summary` is optional and needs no pairing. Accept `signature` as an input
-  alias for `encrypted_content`; emit only `encrypted_content`.
+  `summary` is optional and needs no pairing. Resend Anthropic's thinking text
+  rather than blanking it: the signature is what is verified, but
+  Bedrock-backed routes reject whitespace-only thinking. Accept `signature` as
+  an input alias for `encrypted_content`; emit only `encrypted_content`.
+- Replaying a reasoning item is the client's obligation: OpenResponses has a
+  place for it and an agentic tool loop needs it back. Do not add a side cache
+  keyed by tool-call id to repair histories that dropped it; that shim belongs
+  to Chat Completions clients, whose schema has no reasoning field, and it
+  fails intermittently when the cache misses.
 - Raw traces go to `openai-chat` as `assistant.reasoning_content`: the field
   every OpenAI-compatible reasoning provider reads and streams (DeepSeek, vLLM,
   NVIDIA NIM, SGLang), which OpenRouter also accepts as an alias for its own

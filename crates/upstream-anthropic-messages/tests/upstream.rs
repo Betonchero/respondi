@@ -115,6 +115,48 @@ fn encodes_a_full_messages_request() {
 }
 
 #[test]
+fn asks_for_automatic_prompt_caching_by_default() {
+    let encoded = request::encode(&base_request(), "anthropic-test").expect("encode");
+    assert_eq!(encoded["cache_control"], json!({"type": "ephemeral"}));
+
+    let off = request::encode_with(
+        &base_request(),
+        "anthropic-test",
+        &request::Options {
+            version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION,
+            cache_control: respondi_upstream_anthropic_messages::CacheControl::Off,
+        },
+    )
+    .expect("encode");
+    assert!(off.get("cache_control").is_none());
+}
+
+#[test]
+fn drops_sampling_parameters_on_the_version_that_removed_them() {
+    let request = Request {
+        temperature: Some(0.5),
+        top_p: Some(0.9),
+        ..base_request()
+    };
+
+    let stable = request::encode(&request, "anthropic-test").expect("encode");
+    assert_eq!(stable["temperature"], 0.5);
+    assert_eq!(stable["top_p"], 0.9);
+
+    let newer = request::encode_with(
+        &request,
+        "anthropic-test",
+        &request::Options {
+            version: "2026-10-21",
+            cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
+        },
+    )
+    .expect("encode");
+    assert!(newer.get("temperature").is_none());
+    assert!(newer.get("top_p").is_none());
+}
+
+#[test]
 fn encodes_tool_calls_and_results_in_order() {
     let request = Request {
         instructions: None,
@@ -676,6 +718,8 @@ fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> Anth
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "anthropic-default".to_owned(),
+        version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION.to_owned(),
+        cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
         timeout,
         connect_timeout: Duration::from_secs(2),
         retry_attempts,
@@ -694,6 +738,8 @@ fn client_with_transforms(
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "anthropic-default".to_owned(),
+        version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION.to_owned(),
+        cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
         timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(2),
         retry_attempts: 0,
@@ -734,6 +780,39 @@ async fn completes_against_a_mock_upstream() {
     assert!(
         matches!(&response.items[0], Item::Message(message) if message.role == Role::Assistant)
     );
+}
+
+#[tokio::test]
+async fn sends_the_configured_api_version() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .and(header("anthropic-version", "2026-10-21"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_1",
+            "model": "claude-upstream",
+            "content": [{"type": "text", "text": "hello"}],
+            "stop_reason": "end_turn"
+        })))
+        .mount(&server)
+        .await;
+
+    let client = AnthropicMessages::new(Config {
+        base_url: server.uri(),
+        api_key: Some("test-key".to_owned()),
+        default_model: "anthropic-default".to_owned(),
+        version: "2026-10-21".to_owned(),
+        cache_control: respondi_upstream_anthropic_messages::CacheControl::Off,
+        timeout: Duration::from_secs(5),
+        connect_timeout: Duration::from_secs(2),
+        retry_attempts: 0,
+        retry_backoff: Duration::from_millis(1),
+        scripts_dir: PathBuf::new(),
+        request_transforms: TransformConfig::default(),
+    })
+    .expect("client");
+
+    client.complete(base_request()).await.expect("completion");
 }
 
 #[tokio::test]

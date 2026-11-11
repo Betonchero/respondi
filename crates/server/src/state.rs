@@ -91,6 +91,8 @@ fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError
                 base_url: config.upstream.base_url.clone(),
                 api_key: config.upstream.api_key.clone(),
                 default_model: config.upstream.default_model.clone(),
+                version: config.upstream.anthropic_version.clone(),
+                cache_control: config.upstream.anthropic_cache_control,
                 timeout: config.upstream.timeout(),
                 connect_timeout: config.upstream.connect_timeout(),
                 retry_attempts: config.upstream.retry_attempts,

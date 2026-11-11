@@ -150,8 +150,21 @@ default_model = "claude-opus-5-5"
 ```
 
 The adapter sends `x-api-key`, `Authorization: Bearer`, and
-`anthropic-version: 2023-06-01`, so the same configuration also works with
-OpenRouter's Messages endpoint (`https://openrouter.ai/api/v1`).
+`anthropic-version`, so the same configuration also works with OpenRouter's
+Messages endpoint (`https://openrouter.ai/api/v1`).
+
+Two settings are specific to this adapter:
+
+- `anthropic_version` (default `2023-06-01`) is the header value. It pins the
+  API contract, not the features — a version only adds optional inputs, so new
+  capabilities work under an older one. `2026-10-21` and later removed the
+  sampling parameters, so the adapter stops sending `temperature` and `top_p`
+  when one of those is configured.
+- `anthropic_cache_control` (default `auto`) asks for automatic prompt caching:
+  one top-level `cache_control` marker that the service advances over the
+  conversation prefix, so each turn reads the previous one from cache. Set it
+  to `off` for one-shot prompts that would only pay the cache-write premium, or
+  for a legacy Bedrock integration, which rejects the top-level field.
 
 Requests must use `application/json` (or a `+json` media type). Transient
 upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried

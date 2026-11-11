@@ -7,12 +7,53 @@ use respondi_ir::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::DEFAULT_MAX_TOKENS;
+use crate::{CacheControl, DEFAULT_MAX_TOKENS};
 
 const REDACTED_THINKING: &str = "redacted_thinking";
 
-/// Encode a neutral request as a Messages JSON body.
+/// The first API version that removed the sampling parameters.
+///
+/// `temperature`, `top_p` and `top_k` are a 400 from this version on, so a
+/// request pinned to it or later must not send them.
+const SAMPLING_REMOVED_IN: &str = "2026-10-21";
+
+/// Request-shaping knobs that come from the adapter's configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct Options<'a> {
+    /// The `anthropic-version` the client sends with this request.
+    pub version: &'a str,
+    /// Whether to ask for automatic prompt caching.
+    pub cache_control: CacheControl,
+}
+
+impl Options<'_> {
+    /// Whether the pinned API version still accepts the sampling parameters.
+    fn sampling_allowed(&self) -> bool {
+        // ISO dates compare lexicographically, and the header is dated.
+        self.version < SAMPLING_REMOVED_IN
+    }
+}
+
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Self {
+            version: crate::ANTHROPIC_VERSION,
+            cache_control: CacheControl::default(),
+        }
+    }
+}
+
+/// Encode a neutral request as a Messages JSON body with default options.
 pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
+    encode_with(request, model, &Options::default())
+}
+
+/// Encode a neutral request as a Messages JSON body.
+pub fn encode_with(
+    request: &Request,
+    model: &str,
+    options: &Options<'_>,
+) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
     let prefix_len = leading_instruction_len(request);
@@ -61,11 +102,13 @@ pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
         None => {}
     }
 
-    if let Some(temperature) = request.temperature {
-        body.insert("temperature".to_owned(), json!(temperature));
-    }
-    if let Some(top_p) = request.top_p {
-        body.insert("top_p".to_owned(), json!(top_p));
+    if options.sampling_allowed() {
+        if let Some(temperature) = request.temperature {
+            body.insert("temperature".to_owned(), json!(temperature));
+        }
+        if let Some(top_p) = request.top_p {
+            body.insert("top_p".to_owned(), json!(top_p));
+        }
     }
 
     let mut output_config = Map::new();
@@ -101,6 +144,12 @@ pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
         .or_else(|| request.metadata.get("user_id").cloned())
     {
         body.insert("metadata".to_owned(), json!({"user_id": user_id}));
+    }
+
+    // One top-level marker lets the service advance the cache breakpoint over
+    // the conversation prefix, so each turn reads the last one from cache.
+    if options.cache_control == CacheControl::Auto {
+        body.insert("cache_control".to_owned(), json!({"type": "ephemeral"}));
     }
 
     Ok(Value::Object(body))

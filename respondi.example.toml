@@ -40,6 +40,15 @@ default_model = "gpt-4o-mini"
 # base_url = "https://openrouter.ai/api/v1"
 # api_key = "env:OPENROUTER_API_KEY"
 # default_model = "anthropic/claude-sonnet-5-5"
+# Anthropic Messages only. The `anthropic-version` header. It pins the API
+# contract, not the features: a version only adds optional inputs, so newer
+# capabilities work under an older one. `2026-10-21` and later removed the
+# sampling parameters, so the adapter stops sending `temperature`/`top_p` then.
+# anthropic_version = "2023-06-01"
+# Anthropic Messages only. Automatic prompt caching: `auto` sends one top-level
+# `cache_control` marker, which the service advances over the conversation
+# prefix, so later turns read the earlier ones from cache. `off` sends none.
+# anthropic_cache_control = "auto"
 # Total and connection-establishment timeouts, in seconds.
 timeout_secs = 120
 connect_timeout_secs = 10

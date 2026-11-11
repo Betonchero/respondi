@@ -36,12 +36,19 @@ impl AnthropicMessages {
         &self.config
     }
 
+    fn request_options(&self) -> crate::request::Options<'_> {
+        crate::request::Options {
+            version: self.config.version.as_str(),
+            cache_control: self.config.cache_control,
+        }
+    }
+
     fn endpoint(&self) -> String {
         format!("{}/messages", self.config.base_url.trim_end_matches('/'))
     }
 
     fn apply_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        let builder = builder.header("anthropic-version", crate::ANTHROPIC_VERSION);
+        let builder = builder.header("anthropic-version", self.config.version.as_str());
         match &self.config.api_key {
             // Anthropic authenticates with `x-api-key`; OpenRouter and other
             // compatible gateways accept a bearer token. Sending both keeps a
@@ -111,7 +118,7 @@ impl Upstream for AnthropicMessages {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model)?;
+        let payload = crate::request::encode_with(&request, &model, &self.request_options())?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = self.endpoint();
@@ -137,7 +144,7 @@ impl Upstream for AnthropicMessages {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model)?;
+        let payload = crate::request::encode_with(&request, &model, &self.request_options())?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = self.endpoint();

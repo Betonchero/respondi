@@ -25,6 +25,23 @@ All notable changes to this project are documented here. The format follows
   move between providers without an upstream error. `signature` is accepted on
   input as an alias for `encrypted_content`, matching OpenRouter's Responses
   shape.
+- `upstream.anthropic_version` selects the `anthropic-version` header
+  (default `2023-06-01`). A version pins the API contract, not the features, so
+  newer capabilities work under an older one; a version that removed the
+  sampling parameters (`2026-10-21` and later) makes the adapter stop sending
+  `temperature` and `top_p`.
+- `upstream.anthropic_cache_control` selects automatic prompt caching for the
+  Anthropic Messages adapter: `auto` (default) sends one top-level
+  `cache_control` marker that the service advances over the conversation
+  prefix, `off` sends none.
+
+### Changed
+
+- Anthropic Messages requests now ask for automatic prompt caching by default,
+  so a multi-turn conversation reads its earlier turns at the cache-read rate.
+  This adds a cache-write charge when a prompt is cacheable and never read
+  again; set `anthropic_cache_control = "off"` for one-shot workloads, or for a
+  legacy Bedrock integration, which rejects the top-level field.
 
 ### Fixed
 

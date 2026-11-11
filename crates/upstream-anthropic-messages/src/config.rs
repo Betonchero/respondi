@@ -4,8 +4,27 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use respondi_core::TransformConfig;
+use serde::{Deserialize, Serialize};
 
-use crate::{DEFAULT_BASE_URL, DEFAULT_MODEL};
+use crate::{ANTHROPIC_VERSION, DEFAULT_BASE_URL, DEFAULT_MODEL};
+
+/// Whether the adapter asks for automatic prompt caching.
+///
+/// Anthropic does not cache on its own: a request either names a breakpoint on
+/// a content block or carries one top-level marker, which the service advances
+/// over the conversation prefix as it grows. Automatic caching is the shape
+/// that pays off in a multi-turn loop, where every later turn reads the earlier
+/// prefix at the cache-read rate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheControl {
+    /// Send a top-level `cache_control` marker.
+    #[default]
+    Auto,
+    /// Send no cache marker, leaving prompt caching to the client's own blocks
+    /// or to none at all.
+    Off,
+}
 
 /// Configuration for one Anthropic Messages upstream.
 #[derive(Debug, Clone)]
@@ -16,6 +35,15 @@ pub struct Config {
     pub api_key: Option<String>,
     /// The model used when a request omits one.
     pub default_model: String,
+    /// The `anthropic-version` value sent with every request.
+    ///
+    /// The version pins the API contract, not the features: within a version
+    /// Anthropic only adds optional inputs. A version that removes the
+    /// sampling parameters (`2026-10-21` and later) makes the adapter stop
+    /// sending `temperature` and `top_p`.
+    pub version: String,
+    /// Whether to request automatic prompt caching.
+    pub cache_control: CacheControl,
     /// The total request timeout.
     pub timeout: Duration,
     /// The connection-establishment timeout.
@@ -36,6 +64,8 @@ impl Default for Config {
             base_url: DEFAULT_BASE_URL.to_owned(),
             api_key: None,
             default_model: DEFAULT_MODEL.to_owned(),
+            version: ANTHROPIC_VERSION.to_owned(),
+            cache_control: CacheControl::default(),
             timeout: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(10),
             retry_attempts: 2,

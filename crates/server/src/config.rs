@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use respondi_core::{StaticModel, Transform, TransformConfig};
+use respondi_upstream_anthropic_messages::{ANTHROPIC_VERSION, CacheControl};
 use serde::Deserialize;
 
 /// The full gateway configuration.
@@ -98,6 +99,20 @@ pub struct Upstream {
     /// Directory used to resolve relative transform paths.
     #[serde(default)]
     pub scripts_dir: String,
+    /// The `anthropic-version` header for the Anthropic Messages adapter.
+    ///
+    /// The version pins the API contract, not the features. `2026-10-21` and
+    /// later removed the sampling parameters, so the adapter stops sending
+    /// `temperature` and `top_p` when one of those is configured.
+    #[serde(default = "default_anthropic_version")]
+    pub anthropic_version: String,
+    /// Automatic prompt caching for the Anthropic Messages adapter.
+    ///
+    /// Anthropic caches only when asked. `auto` sends one top-level
+    /// `cache_control` marker, which pays off across the turns of a
+    /// conversation; `off` sends none.
+    #[serde(default)]
+    pub anthropic_cache_control: CacheControl,
     /// jq transforms applied to the encoded request body.
     #[serde(flatten, default)]
     pub request_transforms: TransformConfig,
@@ -115,6 +130,8 @@ impl Default for Upstream {
             retry_attempts: default_retry_attempts(),
             retry_backoff_ms: default_retry_backoff_ms(),
             scripts_dir: String::new(),
+            anthropic_version: default_anthropic_version(),
+            anthropic_cache_control: CacheControl::default(),
             request_transforms: TransformConfig::default(),
         }
     }
@@ -139,6 +156,10 @@ impl Upstream {
 
 fn default_kind() -> String {
     "openai-chat".to_owned()
+}
+
+fn default_anthropic_version() -> String {
+    ANTHROPIC_VERSION.to_owned()
 }
 
 fn default_base_url() -> String {
@@ -394,8 +415,25 @@ mod tests {
         assert_eq!(config.upstream.connect_timeout_secs, 10);
         assert_eq!(config.upstream.retry_attempts, 2);
         assert_eq!(config.upstream.retry_backoff_ms, 250);
+        assert_eq!(config.upstream.anthropic_version, "2023-06-01");
+        assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Auto);
         assert_eq!(config.logging.level, "info");
         assert_eq!(config.logging.format, "text");
+    }
+
+    #[test]
+    fn anthropic_version_and_cache_control_are_configurable() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstream]
+            kind = "anthropic-messages"
+            anthropic_version = "2026-10-21"
+            anthropic_cache_control = "off"
+            "#,
+        )
+        .expect("config");
+        assert_eq!(config.upstream.anthropic_version, "2026-10-21");
+        assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Off);
     }
 
     #[test]

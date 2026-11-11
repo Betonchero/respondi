@@ -17,7 +17,7 @@ pub mod response;
 pub mod stream;
 
 pub use client::AnthropicMessages;
-pub use config::Config;
+pub use config::{CacheControl, Config};
 
 /// The upstream format name used in configuration.
 pub const FORMAT: &str = "anthropic-messages";

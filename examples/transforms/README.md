@@ -18,6 +18,7 @@ path = "max-tokens.jq"
 | `max-tokens.jq` | Rename `max_completion_tokens` to the legacy `max_tokens` field. |
 | `deepseek-reasoning-effort.jq` | Map OpenResponses `xhigh` to DeepSeek's `max` effort. |
 | `enable-thinking.jq` | Convert `reasoning_effort` into `chat_template_kwargs.enable_thinking` (vLLM/NIM style). |
+| `strip-reasoning-content.jq` | Drop replayed `reasoning_content` for servers that reject the field (TensorRT-LLM). |
 | `system-to-user.jq` | Rewrite the `system` role to `user` for providers that reject system messages. |
 
 Each transform receives the encoded Chat Completions body as `.` and must

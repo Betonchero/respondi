@@ -8,9 +8,7 @@ use respondi_core::UpstreamError;
 use respondi_ir::{Event, Finish, Usage};
 use serde::Deserialize;
 
-use crate::response::{
-    ChatReasoningDetail, ChatUsage, ErrorBody, finish_from_reason, usage_from_chat,
-};
+use crate::response::{ChatUsage, ErrorBody, finish_from_reason, usage_from_chat};
 
 /// Parses server-sent-event frames from a byte stream.
 #[derive(Debug, Default)]
@@ -331,7 +329,6 @@ struct ChatStreamDelta {
     content: Option<String>,
     reasoning_content: Option<String>,
     reasoning: Option<String>,
-    reasoning_details: Option<Vec<ChatReasoningDetail>>,
     tool_calls: Option<Vec<ChatStreamToolCall>>,
 }
 
@@ -348,34 +345,22 @@ struct ChatStreamFunction {
     arguments: Option<String>,
 }
 
+/// Read a streamed reasoning chunk.
+///
+/// `reasoning_content` is the field every OpenAI-compatible reasoning provider
+/// streams. OpenRouter streams its own `reasoning` string alongside a
+/// `reasoning_details` array carrying the same text, so the string suffices and
+/// a text-only adapter can ignore the array.
 fn reasoning_events(delta: &ChatStreamDelta) -> Vec<Event> {
-    if let Some(text) = delta
+    let text = delta
         .reasoning_content
         .as_deref()
-        .filter(|text| !text.is_empty())
-    {
-        return vec![Event::ReasoningDelta(text.to_owned())];
+        .or(delta.reasoning.as_deref())
+        .filter(|text| !text.is_empty());
+    match text {
+        Some(text) => vec![Event::ReasoningDelta(text.to_owned())],
+        None => Vec::new(),
     }
-    if let Some(text) = delta.reasoning.as_deref().filter(|text| !text.is_empty()) {
-        return vec![Event::ReasoningDelta(text.to_owned())];
-    }
-
-    let Some(details) = delta.reasoning_details.as_ref() else {
-        return Vec::new();
-    };
-
-    let mut events = Vec::new();
-    for detail in details {
-        let Some(text) = detail.text.as_deref().filter(|text| !text.is_empty()) else {
-            continue;
-        };
-        if detail.type_.as_deref() == Some("reasoning.summary") {
-            events.push(Event::ReasoningSummaryDelta(text.to_owned()));
-        } else {
-            events.push(Event::ReasoningDelta(text.to_owned()));
-        }
-    }
-    events
 }
 
 #[cfg(test)]

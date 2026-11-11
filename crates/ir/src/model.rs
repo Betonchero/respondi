@@ -96,16 +96,25 @@ pub struct ToolOutput {
 }
 
 /// A reasoning item.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reasoning {
     /// The provider-independent item ID, when known.
     pub id: Option<String>,
     /// The raw reasoning text, when the provider exposes it.
     pub content: Vec<String>,
-    /// The reasoning summary text.
+    /// The reasoning summary text: a display view of an encrypted trace.
+    ///
+    /// Never treated as a raw trace, and never replayed by a text-only
+    /// upstream. An adapter that replays its own signature may resend the
+    /// summary that came with it, because the provider pairs the two.
     pub summary: Vec<String>,
     /// An encrypted representation of the reasoning.
     pub encrypted_content: Option<String>,
+    /// The upstream dialect that produced [`Self::encrypted_content`].
+    ///
+    /// Adapters replay the encrypted content only when this names their own
+    /// dialect; an absent value means the provenance is unknown.
+    pub format: Option<String>,
 }
 
 /// A compacted conversation item.

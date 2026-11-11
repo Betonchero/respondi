@@ -27,6 +27,11 @@ pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1
 /// The default model used when configuration omits one.
 pub const DEFAULT_MODEL: &str = "gemini-3.5-flash-lite";
 
+/// The reasoning dialect this adapter stamps on encrypted reasoning items.
+///
+/// It matches the `format` value OpenRouter uses for Gemini thought signatures.
+pub const REASONING_FORMAT: &str = "google-gemini-v1";
+
 #[cfg(test)]
 mod tests {
     use super::*;

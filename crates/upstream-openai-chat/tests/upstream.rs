@@ -120,7 +120,7 @@ fn encodes_a_full_chat_request() {
 }
 
 #[test]
-fn replays_reasoning_content_on_the_assistant_message() {
+fn replays_raw_reasoning_traces_only() {
     let request = Request {
         input: vec![
             Item::Message(Message {
@@ -131,8 +131,9 @@ fn replays_reasoning_content_on_the_assistant_message() {
             Item::Reasoning(respondi_ir::Reasoning {
                 id: None,
                 content: vec!["first".to_owned(), "second".to_owned()],
+                // A summary is a display view, never replayed upstream.
                 summary: vec!["summary".to_owned()],
-                encrypted_content: None,
+                ..Default::default()
             }),
             Item::Message(Message {
                 role: Role::Assistant,
@@ -149,14 +150,74 @@ fn replays_reasoning_content_on_the_assistant_message() {
         .iter()
         .find(|message| message["role"] == "assistant")
         .expect("assistant message");
-    assert_eq!(
-        assistant["reasoning_details"],
-        json!([
-            {"type": "reasoning.text", "text": "first"},
-            {"type": "reasoning.text", "text": "second"},
-            {"type": "reasoning.summary", "text": "summary"},
-        ])
-    );
+    assert_eq!(assistant["reasoning_content"], "first\n\nsecond");
+    assert!(assistant.get("reasoning_details").is_none());
+}
+
+#[test]
+fn drops_encrypted_reasoning_minted_by_another_dialect() {
+    let request = Request {
+        input: vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("hello".to_owned())],
+                phase: None,
+            }),
+            Item::Reasoning(respondi_ir::Reasoning {
+                summary: vec!["thinking".to_owned()],
+                encrypted_content: Some("sig_1".to_owned()),
+                format: Some("anthropic-claude-v1".to_owned()),
+                ..Default::default()
+            }),
+            Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("hi".to_owned())],
+                phase: None,
+            }),
+        ],
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let messages = encoded["messages"].as_array().expect("messages");
+    for message in messages {
+        assert!(
+            message.get("reasoning_content").is_none(),
+            "no reasoning may be replayed from another dialect: {message}"
+        );
+    }
+}
+
+#[test]
+fn drops_a_display_only_reasoning_summary() {
+    let request = Request {
+        input: vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("hello".to_owned())],
+                phase: None,
+            }),
+            Item::Reasoning(respondi_ir::Reasoning {
+                summary: vec!["display summary".to_owned()],
+                ..Default::default()
+            }),
+            Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("hi".to_owned())],
+                phase: None,
+            }),
+        ],
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let messages = encoded["messages"].as_array().expect("messages");
+    for message in messages {
+        assert!(
+            message.get("reasoning_content").is_none(),
+            "a summary is display-only and must not be replayed: {message}"
+        );
+    }
 }
 
 #[test]
@@ -168,6 +229,7 @@ fn replays_reasoning_content_before_a_tool_call() {
                 content: vec!["thinking".to_owned()],
                 summary: Vec::new(),
                 encrypted_content: None,
+                format: None,
             }),
             Item::ToolCall(ToolCall {
                 id: None,
@@ -185,10 +247,7 @@ fn replays_reasoning_content_before_a_tool_call() {
         .iter()
         .find(|message| message["role"] == "assistant")
         .expect("assistant message");
-    assert_eq!(
-        assistant["reasoning_details"],
-        json!([{"type": "reasoning.text", "text": "thinking"}])
-    );
+    assert_eq!(assistant["reasoning_content"], "thinking");
     assert_eq!(assistant["tool_calls"][0]["id"], "call_1");
 }
 
@@ -344,15 +403,14 @@ fn decodes_reasoning_content_from_nim_style_responses() {
 }
 
 #[test]
-fn reasoning_content_takes_precedence_over_openrouter_fields() {
+fn reasoning_content_takes_precedence_over_the_openrouter_alias() {
     let payload = json!({
         "choices": [{
             "message": {
                 "role": "assistant",
                 "content": "four",
                 "reasoning_content": "de facto",
-                "reasoning": "openrouter",
-                "reasoning_details": [{"type": "reasoning.text", "text": "details"}]
+                "reasoning": "openrouter"
             },
             "finish_reason": "stop"
         }]
@@ -390,8 +448,11 @@ fn decodes_openrouter_reasoning_field() {
     assert!(matches!(&decoded.items[1], Item::Message(_)));
 }
 
+/// Only OpenRouter sends `reasoning_details`, and it also sends the plain
+/// `reasoning` string. A text-only adapter reads the string and ignores the
+/// array, so no reasoning item comes from details alone.
 #[test]
-fn decodes_reasoning_details_as_a_fallback() {
+fn ignores_reasoning_details_without_a_string_trace() {
     let payload = json!({
         "choices": [{
             "message": {
@@ -400,7 +461,7 @@ fn decodes_reasoning_details_as_a_fallback() {
                 "reasoning": null,
                 "reasoning_details": [
                     {"type": "reasoning.text", "text": "First step."},
-                    {"type": "reasoning.text", "text": "Second step."}
+                    {"type": "reasoning.summary", "summary": "short summary"}
                 ]
             },
             "finish_reason": "stop"
@@ -408,39 +469,13 @@ fn decodes_reasoning_details_as_a_fallback() {
     });
 
     let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
-    match &decoded.items[0] {
-        Item::Reasoning(reasoning) => {
-            assert_eq!(reasoning.content, vec!["First step.\n\nSecond step."]);
-            assert!(reasoning.summary.is_empty());
-        }
-        other => panic!("expected reasoning item, got {other:?}"),
-    }
-}
-
-#[test]
-fn decodes_reasoning_summary_details_separately() {
-    let payload = json!({
-        "choices": [{
-            "message": {
-                "role": "assistant",
-                "content": "four",
-                "reasoning_details": [
-                    {"type": "reasoning.summary", "text": "short summary"},
-                    {"type": "reasoning.text", "text": "raw trace"}
-                ]
-            },
-            "finish_reason": "stop"
-        }]
-    });
-
-    let decoded = response::decode(payload.to_string().as_bytes(), "model").expect("decode");
-    match &decoded.items[0] {
-        Item::Reasoning(reasoning) => {
-            assert_eq!(reasoning.content, vec!["raw trace"]);
-            assert_eq!(reasoning.summary, vec!["short summary"]);
-        }
-        other => panic!("expected reasoning item, got {other:?}"),
-    }
+    assert!(
+        decoded
+            .items
+            .iter()
+            .all(|item| !matches!(item, Item::Reasoning(_))),
+        "reasoning_details alone must not produce a reasoning item"
+    );
 }
 
 #[test]
@@ -572,18 +607,25 @@ fn stream_decoder_prefers_reasoning_content() {
 }
 
 #[test]
-fn stream_decoder_maps_reasoning_summary_details() {
+fn stream_decoder_reads_the_openrouter_reasoning_alias() {
+    let mut decoder = ChatStreamDecoder::new();
+    let events = decoder
+        .on_data(r#"{"choices":[{"delta":{"reasoning":"thought"},"finish_reason":null}]}"#)
+        .expect("chunk");
+
+    assert_eq!(events, vec![Event::ReasoningDelta("thought".to_owned())]);
+}
+
+#[test]
+fn stream_decoder_ignores_reasoning_details() {
     let mut decoder = ChatStreamDecoder::new();
     let events = decoder
         .on_data(
-            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","text":"summary"}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"x"}]},"finish_reason":null}]}"#,
         )
         .expect("chunk");
 
-    assert_eq!(
-        events,
-        vec![Event::ReasoningSummaryDelta("summary".to_owned())]
-    );
+    assert!(events.is_empty());
 }
 
 #[test]

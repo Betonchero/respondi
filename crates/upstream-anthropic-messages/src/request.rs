@@ -359,7 +359,15 @@ fn text_block(text: &str) -> Value {
     json!({"type": "text", "text": text})
 }
 
+/// Build a thinking block, but only for a blob this adapter minted.
+///
+/// A signature is bound to the provider that produced it: sending a Gemini or
+/// OpenAI blob to Anthropic is rejected. Only an exact `format` match
+/// authorizes replay, so an absent format (unknown provenance) is dropped too.
 fn reasoning_block(reasoning: &Reasoning) -> Option<Value> {
+    if reasoning.format.as_deref() != Some(crate::REASONING_FORMAT) {
+        return None;
+    }
     let encrypted = reasoning.encrypted_content.as_deref()?;
     if encrypted.is_empty() {
         return None;

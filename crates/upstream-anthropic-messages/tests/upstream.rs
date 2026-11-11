@@ -125,6 +125,7 @@ fn encodes_tool_calls_and_results_in_order() {
                 content: vec!["thinking".to_owned()],
                 summary: Vec::new(),
                 encrypted_content: Some("sig_1".to_owned()),
+                format: Some(respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned()),
             }),
             Item::ToolCall(ToolCall {
                 id: None,
@@ -181,6 +182,7 @@ fn encodes_redacted_thinking_round_trips() {
                 encrypted_content: Some(
                     json!({"type": "redacted_thinking", "data": "opaque"}).to_string(),
                 ),
+                format: Some(respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned()),
             }),
             message(Role::Assistant, "hi"),
         ],
@@ -364,6 +366,10 @@ fn thinking_text_is_a_summary_and_replays_from_summary() {
     };
     assert!(reasoning.content.is_empty());
     assert_eq!(reasoning.summary, vec!["short summary"]);
+    assert_eq!(
+        reasoning.format.as_deref(),
+        Some(respondi_upstream_anthropic_messages::REASONING_FORMAT)
+    );
 
     let request = Request {
         instructions: None,
@@ -379,6 +385,37 @@ fn thinking_text_is_a_summary_and_replays_from_summary() {
     assert_eq!(messages[1]["content"][0]["type"], "thinking");
     assert_eq!(messages[1]["content"][0]["thinking"], "short summary");
     assert_eq!(messages[1]["content"][0]["signature"], "sig_1");
+}
+
+#[test]
+fn drops_reasoning_encrypted_for_another_dialect() {
+    for format in [None, Some("google-gemini-v1"), Some("openai-responses-v1")] {
+        let request = Request {
+            instructions: None,
+            input: vec![
+                message(Role::User, "hello"),
+                Item::Reasoning(Reasoning {
+                    summary: vec!["short summary".to_owned()],
+                    encrypted_content: Some("sig_1".to_owned()),
+                    format: format.map(str::to_owned),
+                    ..Default::default()
+                }),
+                message(Role::Assistant, "hi"),
+            ],
+            ..base_request()
+        };
+
+        let encoded = request::encode(&request, "anthropic-test").expect("encode");
+        let messages = encoded["messages"].as_array().expect("messages");
+        assert!(
+            messages[1]["content"]
+                .as_array()
+                .expect("content")
+                .iter()
+                .all(|block| block["type"] != "thinking"),
+            "format {format:?} must not replay an Anthropic thinking block"
+        );
+    }
 }
 
 #[test]

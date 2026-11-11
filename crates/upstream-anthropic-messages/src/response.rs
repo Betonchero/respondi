@@ -176,6 +176,7 @@ pub(crate) fn decode_message(
                         vec![text]
                     },
                     encrypted_content: signature,
+                    format: Some(crate::REASONING_FORMAT.to_owned()),
                 }));
             }
             "redacted_thinking" => {
@@ -185,6 +186,7 @@ pub(crate) fn decode_message(
                         content: Vec::new(),
                         summary: Vec::new(),
                         encrypted_content: Some(redacted_content(&data)),
+                        format: Some(crate::REASONING_FORMAT.to_owned()),
                     }));
                 }
             }

@@ -101,6 +101,10 @@ impl Upstream for GeminiInteractions {
         &self.config.default_model
     }
 
+    fn reasoning_format(&self) -> Option<&'static str> {
+        Some(crate::REASONING_FORMAT)
+    }
+
     async fn complete(&self, request: Request) -> Result<Response, UpstreamError> {
         let model = request
             .model

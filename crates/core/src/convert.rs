@@ -132,7 +132,13 @@ fn item_param_to_ir(item: &ItemParam) -> Item {
                 .iter()
                 .map(|summary| summary.text.clone())
                 .collect(),
-            encrypted_content: reasoning.encrypted_content.clone(),
+            // `signature` is OpenRouter's name for the same opaque blob; the
+            // gateway keeps `encrypted_content` as the single stored token.
+            encrypted_content: reasoning
+                .encrypted_content
+                .clone()
+                .or_else(|| reasoning.signature.clone()),
+            format: reasoning.format.clone(),
         }),
         ItemParam::Compaction(compaction) => Item::Compaction(Compaction {
             id: compaction.id.clone(),
@@ -360,6 +366,7 @@ fn item_to_field(item: &Item) -> ItemField {
                 .map(|text| ContentPart::SummaryText { text: text.clone() })
                 .collect(),
             encrypted_content: reasoning.encrypted_content.clone(),
+            format: reasoning.format.clone(),
         },
         Item::Compaction(compaction) => ItemField::Compaction {
             id: compaction
@@ -458,4 +465,64 @@ pub fn metadata_from_protocol(
     metadata: Option<&respondi_protocol::MetadataParam>,
 ) -> BTreeMap<String, String> {
     metadata.cloned().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use respondi_ir::Finish;
+
+    fn request_with(items: Vec<ItemParam>) -> CreateResponseBody {
+        CreateResponseBody {
+            input: Some(InputParam::Items(items)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn maps_reasoning_format_and_the_signature_alias() {
+        let item: ItemParam = serde_json::from_value(serde_json::json!({
+            "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "thinking"}],
+            "signature": "sig_1",
+            "format": "anthropic-claude-v1",
+        }))
+        .expect("reasoning item");
+        let request = request_with(vec![item]);
+
+        let ir = request_from_protocol(&request);
+        let Item::Reasoning(reasoning) = &ir.input[0] else {
+            panic!("expected a reasoning item")
+        };
+        // OpenRouter's `signature` fills `encrypted_content`; it is one token.
+        assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
+        assert_eq!(reasoning.format.as_deref(), Some("anthropic-claude-v1"));
+        assert_eq!(reasoning.summary, vec!["thinking"]);
+        assert!(reasoning.content.is_empty());
+    }
+
+    #[test]
+    fn emits_reasoning_format_and_never_a_signature() {
+        let response = Response {
+            id: None,
+            model: "model".to_owned(),
+            items: vec![Item::Reasoning(Reasoning {
+                summary: vec!["thinking".to_owned()],
+                encrypted_content: Some("sig_1".to_owned()),
+                format: Some("anthropic-claude-v1".to_owned()),
+                ..Default::default()
+            })],
+            finish: Finish::Stop,
+            usage: None,
+        };
+        let request = request_with(Vec::new());
+
+        let resource = response_to_protocol(&response, &request, "resp_1".to_owned(), 0, None);
+        let value = serde_json::to_value(&resource).expect("serialize");
+        let item = &value["output"][0];
+        assert_eq!(item["type"], "reasoning");
+        assert_eq!(item["format"], "anthropic-claude-v1");
+        assert_eq!(item["encrypted_content"], "sig_1");
+        assert!(item.get("signature").is_none());
+    }
 }

@@ -91,6 +91,7 @@ pub(crate) fn decode_interaction(
                     content: Vec::new(),
                     summary,
                     encrypted_content: step.signature,
+                    format: Some(crate::REASONING_FORMAT.to_owned()),
                 }));
             }
             "model_output" => {

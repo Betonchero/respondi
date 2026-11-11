@@ -92,6 +92,62 @@ async fn returns_a_schema_valid_response() {
 }
 
 #[tokio::test]
+async fn replays_raw_traces_and_drops_foreign_reasoning() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_1",
+            "model": "gpt-test",
+            "choices": [{
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let (status, _) = post(
+        app(state(server.uri())),
+        json!({
+            "model": "gpt-test",
+            "input": [
+                {"type": "message", "role": "user", "content": "first"},
+                {"type": "reasoning", "summary": [], "content": [
+                    {"type": "reasoning_text", "text": "raw trace"}
+                ]},
+                {
+                    "type": "reasoning",
+                    "summary": [{"type": "summary_text", "text": "thinking"}],
+                    "encrypted_content": "sig_1",
+                    "format": "google-gemini-v1"
+                },
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "answer"}
+                ]},
+                {"type": "message", "role": "user", "content": "second"}
+            ]
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+
+    // A raw-trace endpoint replays only `content`. The Gemini blob and the
+    // summary must never reach a provider that did not mint them.
+    let requests = server.received_requests().await.expect("upstream requests");
+    let body: Value = serde_json::from_slice(&requests[0].body).expect("upstream body");
+    let assistant = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant message");
+    assert_eq!(assistant["reasoning_content"], "raw trace");
+    assert!(assistant.get("reasoning_details").is_none());
+}
+
+#[tokio::test]
 async fn streams_sse_events_from_the_upstream() {
     let server = MockServer::start().await;
     let body = concat!(
@@ -211,4 +267,65 @@ async fn rejects_unsupported_input_before_calling_upstream() {
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_request");
+}
+
+fn state_for(base_url: String, kind: &str) -> AppState {
+    let config = Config {
+        upstream: Upstream {
+            kind: kind.to_owned(),
+            base_url,
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    AppState::from_config(&config).expect("state")
+}
+
+#[tokio::test]
+async fn round_trips_anthropic_thinking_signatures() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_1",
+            "model": "claude-test",
+            "content": [
+                {"type": "thinking", "thinking": "plan", "signature": "sig_1"},
+                {"type": "text", "text": "answer"}
+            ],
+            "stop_reason": "end_turn"
+        })))
+        .mount(&server)
+        .await;
+
+    let (status, body) = post(
+        app(state_for(server.uri(), "anthropic-messages")),
+        json!({"model": "claude-test", "input": "hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["output"][0]["type"], "reasoning");
+    assert_eq!(body["output"][0]["format"], "anthropic-claude-v1");
+    assert_eq!(body["output"][0]["encrypted_content"], "sig_1");
+
+    // Feed the stored turn back as the next request's input.
+    let (status, _) = post(
+        app(state_for(server.uri(), "anthropic-messages")),
+        json!({"model": "claude-test", "input": body["output"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let requests = server.received_requests().await.expect("upstream requests");
+    let replayed: Value = serde_json::from_slice(&requests[1].body).expect("upstream body");
+    let assistant = replayed["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .expect("assistant message");
+    assert_eq!(assistant["content"][0]["type"], "thinking");
+    assert_eq!(assistant["content"][0]["thinking"], "plan");
+    assert_eq!(assistant["content"][0]["signature"], "sig_1");
 }

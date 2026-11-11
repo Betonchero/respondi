@@ -12,9 +12,10 @@ fn request() -> CreateResponseBody {
     }
 }
 
-async fn collect_with_pricing(
+async fn collect_with_pricing_and_format(
     events: Vec<Result<Event, UpstreamError>>,
     pricing: Option<Pricing>,
+    reasoning_format: Option<&'static str>,
 ) -> Vec<StreamingEvent> {
     let stream: EventStream = Box::pin(stream::iter(events));
     assemble(
@@ -24,9 +25,17 @@ async fn collect_with_pricing(
         1_700_000_000,
         request(),
         pricing,
+        reasoning_format,
     )
     .collect()
     .await
+}
+
+async fn collect_with_pricing(
+    events: Vec<Result<Event, UpstreamError>>,
+    pricing: Option<Pricing>,
+) -> Vec<StreamingEvent> {
+    collect_with_pricing_and_format(events, pricing, None).await
 }
 
 async fn collect(events: Vec<Result<Event, UpstreamError>>) -> Vec<StreamingEvent> {
@@ -288,6 +297,50 @@ async fn assembles_reasoning_signatures_as_encrypted_content() {
         ItemField::Reasoning {
             encrypted_content, ..
         } => assert_eq!(encrypted_content.as_deref(), Some("sig_1")),
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn stamps_the_upstream_reasoning_format() {
+    let events = collect_with_pricing_and_format(
+        vec![
+            Ok(Event::Start),
+            Ok(Event::ReasoningSummaryDelta("plan".to_owned())),
+            Ok(Event::ReasoningSignature("sig_1".to_owned())),
+            Ok(Event::Finish(Finish::Stop)),
+        ],
+        None,
+        Some("google-gemini-v1"),
+    )
+    .await;
+
+    // The done event and the terminal snapshot must agree with the
+    // non-streaming response, or a stored trajectory loses its provenance.
+    let done = events
+        .iter()
+        .find_map(|event| match event {
+            StreamingEvent::OutputItemDone { item, .. } => item.as_deref(),
+            _ => None,
+        })
+        .expect("reasoning item done event");
+    match done {
+        ItemField::Reasoning {
+            format,
+            encrypted_content,
+            ..
+        } => {
+            assert_eq!(format.as_deref(), Some("google-gemini-v1"));
+            assert_eq!(encrypted_content.as_deref(), Some("sig_1"));
+        }
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+
+    let response = final_response(&events);
+    match &response.output[0] {
+        ItemField::Reasoning { format, .. } => {
+            assert_eq!(format.as_deref(), Some("google-gemini-v1"));
+        }
         other => panic!("expected reasoning item, got {other:?}"),
     }
 }

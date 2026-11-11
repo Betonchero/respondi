@@ -297,6 +297,18 @@ These are gateway extensions, not part of OpenResponses compliance.
   provider cache controls on the front door.
 - Model provenance is reserved for `metadata.respondi` (a JSON object encoded as
   a string). The gateway only adds it when the client did not set the key.
+- A reasoning item may carry `format`, naming the dialect that produced its
+  `encrypted_content` (`anthropic-claude-v1`, `google-gemini-v1`). An adapter
+  replays a provider blob only when `format` matches exactly, so a stored
+  conversation can move between providers: the reasoning is dropped instead of
+  being rejected upstream. `signature` is accepted on input as an alias for
+  `encrypted_content`. The OpenAI Chat adapter is text-only and never replays
+  encrypted reasoning; it replays raw traces as `assistant.reasoning_content`,
+  the field every OpenAI-compatible reasoning provider reads (DeepSeek, vLLM,
+  NVIDIA NIM, SGLang) and OpenRouter's alias too. The Anthropic adapter resends
+  the thinking text with its signature, and the Gemini adapter needs only the
+  thought signature (its summary is optional). A vendor needing another spelling
+  can rewrite the body with a jq `request_transforms` script.
 
 ## Compliance
 

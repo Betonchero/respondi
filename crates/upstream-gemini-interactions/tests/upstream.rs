@@ -62,6 +62,7 @@ fn encodes_a_full_interaction_request() {
                 content: Vec::new(),
                 summary: vec!["thinking".to_owned()],
                 encrypted_content: Some("sig_1".to_owned()),
+                format: Some(respondi_upstream_gemini_interactions::REASONING_FORMAT.to_owned()),
             }),
             Item::ToolCall(ToolCall {
                 id: None,
@@ -171,6 +172,48 @@ fn omits_function_calls_without_a_thought_signature() {
     assert_eq!(steps[0]["type"], "user_input");
     assert_eq!(steps[1]["type"], "function_result");
     assert_eq!(steps[1]["name"], "lookup");
+}
+
+#[test]
+fn drops_reasoning_encrypted_for_another_dialect() {
+    for format in [
+        None,
+        Some("anthropic-claude-v1"),
+        Some("openai-responses-v1"),
+    ] {
+        let request = Request {
+            input: vec![
+                Item::Message(Message {
+                    role: Role::User,
+                    parts: vec![Part::Text("hello".to_owned())],
+                    phase: None,
+                }),
+                Item::Reasoning(Reasoning {
+                    summary: vec!["plan".to_owned()],
+                    encrypted_content: Some("sig_1".to_owned()),
+                    format: format.map(str::to_owned),
+                    ..Default::default()
+                }),
+                Item::ToolCall(ToolCall {
+                    id: None,
+                    call_id: "call_1".to_owned(),
+                    name: "lookup".to_owned(),
+                    arguments: "{}".to_owned(),
+                }),
+            ],
+            ..base_request()
+        };
+
+        let encoded = request::encode(&request, "gemini-test").expect("encode");
+        let steps = encoded["input"].as_array().expect("steps");
+        assert!(
+            steps.iter().all(|step| step["type"] != "thought"),
+            "format {format:?} must not replay a Gemini thought signature"
+        );
+        // Without a replayed signature the call cannot be reconstructed, so
+        // only the tool flow remains (existing `thought_available` rule).
+        assert!(steps.iter().all(|step| step["type"] != "function_call"));
+    }
 }
 
 #[test]
@@ -361,6 +404,10 @@ fn decodes_an_interaction_timeline() {
         Item::Reasoning(reasoning) => {
             assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
             assert_eq!(reasoning.summary, vec!["plan"]);
+            assert_eq!(
+                reasoning.format.as_deref(),
+                Some(respondi_upstream_gemini_interactions::REASONING_FORMAT)
+            );
         }
         other => panic!("expected reasoning, got {other:?}"),
     }

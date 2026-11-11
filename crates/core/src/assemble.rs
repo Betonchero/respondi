@@ -30,6 +30,9 @@ pub struct Assembler {
     pricing: Option<Pricing>,
     finish: Option<Finish>,
     terminal: bool,
+    /// The dialect of the upstream producing this stream, stamped onto any
+    /// reasoning item so a stored trajectory can prove its provenance.
+    reasoning_format: Option<&'static str>,
 }
 
 struct ReasoningState {
@@ -70,6 +73,7 @@ impl Assembler {
         created_at: i64,
         request: CreateResponseBody,
         pricing: Option<Pricing>,
+        reasoning_format: Option<&'static str>,
     ) -> Self {
         Self {
             response_id: response_id.into(),
@@ -85,6 +89,7 @@ impl Assembler {
             pricing,
             finish: None,
             terminal: false,
+            reasoning_format,
         }
     }
 
@@ -266,6 +271,7 @@ impl Assembler {
             content: None,
             summary: Vec::new(),
             encrypted_content: None,
+            format: self.reasoning_format.map(str::to_owned),
         };
         self.items.push(item.clone());
         self.reasoning = Some(ReasoningState {
@@ -566,6 +572,7 @@ impl Assembler {
                 .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
             summary,
             encrypted_content: state.signature,
+            format: self.reasoning_format.map(str::to_owned),
         };
         self.items[state.output_index as usize] = item.clone();
         events.push(self.emit(StreamingEvent::OutputItemDone {
@@ -665,6 +672,7 @@ impl Assembler {
                     .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
                 summary,
                 encrypted_content: state.signature,
+                format: self.reasoning_format.map(str::to_owned),
             };
             self.items[state.output_index as usize] = item;
         }
@@ -810,8 +818,16 @@ pub fn assemble(
     created_at: i64,
     request: CreateResponseBody,
     pricing: Option<Pricing>,
+    reasoning_format: Option<&'static str>,
 ) -> impl Stream<Item = StreamingEvent> + Send {
-    let mut assembler = Assembler::new(response_id, model, created_at, request, pricing);
+    let mut assembler = Assembler::new(
+        response_id,
+        model,
+        created_at,
+        request,
+        pricing,
+        reasoning_format,
+    );
     let initial = assembler.start();
 
     stream::unfold(

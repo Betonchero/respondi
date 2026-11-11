@@ -19,11 +19,30 @@ All notable changes to this project are documented here. The format follows
   best-effort implicit-cache routing hint.
 - `AGENTS.md` with the repository's crate, protocol, testing, and extension
   rules.
+- Optional `format` on a reasoning item, naming the dialect that produced its
+  `encrypted_content` (`anthropic-claude-v1`, `google-gemini-v1`). An adapter
+  replays a provider blob only on an exact match, so a stored conversation can
+  move between providers without an upstream error. `signature` is accepted on
+  input as an alias for `encrypted_content`, matching OpenRouter's Responses
+  shape.
 
 ### Fixed
 
 - SSE decoding now buffers raw bytes, so a UTF-8 character split across network
   chunks is decoded intact instead of becoming replacement characters.
+- The OpenAI Chat adapter replays raw reasoning traces as
+  `assistant.reasoning_content`, the field every OpenAI-compatible reasoning
+  provider reads and streams (DeepSeek, vLLM, NVIDIA NIM, SGLang) and which
+  OpenRouter accepts as an alias for its own `reasoning`. It previously wrote
+  `reasoning_details`, which only OpenRouter understands and which the others
+  silently ignore. `reasoning_details` is no longer read either: OpenRouter
+  sends the same text as `reasoning`, and a vendor needing another spelling can
+  rewrite it with a jq `request_transforms` script.
+- The adapter no longer replays `reasoning.summary` upstream: a summary is a
+  display view, not a reasoning trace.
+- An encrypted reasoning blob is no longer replayed when its provenance is
+  absent or foreign; the item is dropped instead of being sent to a provider
+  that would reject it.
 
 ## [0.1.0] - 2026-11-09
 

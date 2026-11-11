@@ -217,6 +217,54 @@ fn every_input_item_type_deserializes() {
 }
 
 #[test]
+fn reasoning_format_round_trips_and_signature_is_an_input_alias() {
+    let item: ItemParam = serde_json::from_value(json!({
+        "type": "reasoning",
+        "summary": [],
+        "encrypted_content": "blob",
+        "format": "google-gemini-v1",
+    }))
+    .expect("reasoning item");
+
+    let ItemParam::Reasoning(reasoning) = &item else {
+        panic!("expected a reasoning item")
+    };
+    assert_eq!(reasoning.format.as_deref(), Some("google-gemini-v1"));
+
+    let serialized = serde_json::to_value(&item).expect("serialize");
+    assert_eq!(serialized["format"], "google-gemini-v1");
+
+    // OpenRouter's Responses API spells the opaque blob `signature`. It is
+    // accepted on input so a captured trajectory replays unchanged, and is
+    // never written back.
+    let aliased: ItemParam = serde_json::from_value(json!({
+        "type": "reasoning",
+        "summary": [],
+        "signature": "blob",
+        "format": "anthropic-claude-v1",
+    }))
+    .expect("aliased reasoning item");
+    let ItemParam::Reasoning(aliased) = aliased else {
+        panic!("expected a reasoning item")
+    };
+    assert_eq!(aliased.signature.as_deref(), Some("blob"));
+    let serialized = serde_json::to_value(ItemParam::Reasoning(aliased)).expect("serialize");
+    assert!(serialized.get("signature").is_none());
+}
+
+#[test]
+fn rejects_an_empty_reasoning_format() {
+    let item: ItemParam = serde_json::from_value(json!({
+        "type": "reasoning",
+        "summary": [],
+        "format": "",
+    }))
+    .expect("parses");
+    let error = item.validate().expect_err("empty format is invalid");
+    assert_eq!(error.param(), Some("input.format"));
+}
+
+#[test]
 fn bare_string_input_is_a_user_message() {
     let request: CreateResponseBody =
         serde_json::from_value(json!({"input": "hello"})).expect("request");

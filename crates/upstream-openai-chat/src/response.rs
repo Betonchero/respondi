@@ -25,15 +25,7 @@ struct ChatResponseMessage {
     refusal: Option<String>,
     reasoning_content: Option<String>,
     reasoning: Option<String>,
-    reasoning_details: Option<Vec<ChatReasoningDetail>>,
     tool_calls: Option<Vec<ChatResponseToolCall>>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct ChatReasoningDetail {
-    #[serde(rename = "type")]
-    pub(crate) type_: Option<String>,
-    pub(crate) text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,64 +156,24 @@ pub fn decode_error(status: u16, bytes: &[u8]) -> UpstreamError {
 }
 
 fn reasoning_item(message: &ChatResponseMessage) -> Option<Reasoning> {
-    // `reasoning_content` is the de facto Chat Completions field; OpenRouter
-    // instead backports the Responses-style `reasoning` fields.
-    if let Some(text) = message
+    // `reasoning_content` is what every OpenAI-compatible reasoning provider
+    // emits. OpenRouter returns its own `reasoning` string alongside a
+    // `reasoning_details` array; the string carries the same text, so the
+    // array is not needed and a text-only adapter can ignore it.
+    let text = message
         .reasoning_content
         .as_deref()
-        .filter(|text| !text.trim().is_empty())
-    {
-        return Some(Reasoning {
-            id: None,
-            content: vec![text.to_owned()],
-            summary: Vec::new(),
-            encrypted_content: None,
-        });
-    }
-    if let Some(text) = message
-        .reasoning
-        .as_deref()
-        .filter(|text| !text.trim().is_empty())
-    {
-        return Some(Reasoning {
-            id: None,
-            content: vec![text.to_owned()],
-            summary: Vec::new(),
-            encrypted_content: None,
-        });
-    }
-
-    let details = message.reasoning_details.as_ref()?;
-    let content = join_detail_text(details, false);
-    let summary = join_detail_text(details, true);
-    if content.is_empty() && summary.is_empty() {
-        return None;
-    }
-
-    Some(Reasoning {
-        id: None,
-        content: if content.is_empty() {
-            Vec::new()
-        } else {
-            vec![content]
-        },
-        summary: if summary.is_empty() {
-            Vec::new()
-        } else {
-            vec![summary]
-        },
-        encrypted_content: None,
-    })
+        .or(message.reasoning.as_deref())
+        .filter(|text| !text.trim().is_empty())?;
+    Some(raw_reasoning(text))
 }
 
-fn join_detail_text(details: &[ChatReasoningDetail], summary: bool) -> String {
-    details
-        .iter()
-        .filter(|detail| (detail.type_.as_deref() == Some("reasoning.summary")) == summary)
-        .filter_map(|detail| detail.text.as_deref())
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+/// A raw trace exposes no encrypted state, so it carries no `format`.
+fn raw_reasoning(text: &str) -> Reasoning {
+    Reasoning {
+        content: vec![text.to_owned()],
+        ..Reasoning::default()
+    }
 }
 
 pub(crate) fn usage_from_chat(usage: ChatUsage) -> Usage {

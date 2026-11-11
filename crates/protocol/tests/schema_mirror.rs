@@ -249,6 +249,7 @@ fn builder_output_matches_the_response_schema() {
                 text: "thinking".to_owned(),
             }],
             encrypted_content: None,
+            format: None,
         })
         .build();
 

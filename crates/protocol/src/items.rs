@@ -86,6 +86,19 @@ pub struct ReasoningItemParam {
     /// An encrypted representation of the reasoning content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_content: Option<String>,
+    /// The upstream dialect that produced the encrypted content.
+    ///
+    /// A gateway extension matching OpenRouter's Responses shape. An adapter
+    /// replays `encrypted_content` only when this names its own dialect, so a
+    /// blob can never reach the provider that did not mint it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// An alias for `encrypted_content` used by OpenRouter's Responses API.
+    ///
+    /// Accepted on input so a captured trajectory replays unchanged. The
+    /// gateway emits `encrypted_content` instead and never writes this field.
+    #[serde(default, skip_serializing)]
+    pub signature: Option<String>,
 }
 
 /// A compaction item supplied by a client.
@@ -348,15 +361,28 @@ impl ItemParam {
                     ));
                 }
             }
+            Self::Reasoning(item) => validate_reasoning_format(item.format.as_deref())?,
             Self::UserMessage(_)
             | Self::SystemMessage(_)
             | Self::DeveloperMessage(_)
             | Self::AssistantMessage(_)
-            | Self::Reasoning(_)
             | Self::Compaction(_) => {}
         }
         Ok(())
     }
+}
+
+fn validate_reasoning_format(format: Option<&str>) -> Result<(), ProtocolError> {
+    let Some(format) = format else {
+        return Ok(());
+    };
+    if format.is_empty() || format.len() > 64 {
+        return Err(ProtocolError::invalid(
+            Some("input.format"),
+            "reasoning format must be between 1 and 64 characters",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_function_name(name: &str) -> Result<(), ProtocolError> {
@@ -432,6 +458,9 @@ pub enum ItemField {
         /// An encrypted representation of the reasoning.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         encrypted_content: Option<String>,
+        /// The upstream dialect that produced the encrypted content.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
     },
     /// A compaction item.
     Compaction {

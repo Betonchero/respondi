@@ -34,6 +34,12 @@ pub const DEFAULT_MAX_TOKENS: i64 = 8192;
 /// The Anthropic API version header value.
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
+/// The reasoning dialect this adapter stamps on encrypted reasoning items.
+///
+/// It matches the `format` value OpenRouter uses for Claude thinking blocks, so
+/// a trajectory replayed through OpenRouter's Messages endpoint keeps working.
+pub const REASONING_FORMAT: &str = "anthropic-claude-v1";
+
 #[cfg(test)]
 mod tests {
     use super::*;

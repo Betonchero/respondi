@@ -122,7 +122,9 @@ fn encode_messages(request: &Request) -> Result<Vec<Value>, UpstreamError> {
                 }));
             }
             Item::Reasoning(reasoning) => {
-                pending_reasoning.extend(encode_reasoning_details(reasoning));
+                if let Some(text) = encode_reasoning(reasoning) {
+                    pending_reasoning.push(text);
+                }
             }
             Item::Compaction(_) => {
                 return Err(UpstreamError::unsupported(
@@ -141,56 +143,74 @@ fn encode_messages(request: &Request) -> Result<Vec<Value>, UpstreamError> {
     Ok(messages)
 }
 
-fn encode_reasoning_details(reasoning: &Reasoning) -> Vec<Value> {
-    let mut details = Vec::new();
-    for text in &reasoning.content {
-        if !text.is_empty() {
-            details.push(json!({"type": "reasoning.text", "text": text}));
-        }
+/// Encode a replayable raw trace as Chat Completions `reasoning_content`.
+///
+/// This adapter serves endpoints that expose their reasoning in the clear, so
+/// it replays `content` only. `summary` is a display view and is never sent
+/// upstream, and `encrypted_content` belongs to another dialect: replaying an
+/// opaque blob to a provider that did not mint it is an upstream error.
+///
+/// `reasoning_content` is the field every OpenAI-compatible reasoning provider
+/// reads (DeepSeek, vLLM, NVIDIA NIM, SGLang), and OpenRouter accepts it as an
+/// alias for its own `reasoning`, so one field covers them all.
+fn encode_reasoning(reasoning: &Reasoning) -> Option<String> {
+    if reasoning.format.is_some() || reasoning.encrypted_content.is_some() {
+        return None;
     }
-    for text in &reasoning.summary {
-        if !text.is_empty() {
-            details.push(json!({"type": "reasoning.summary", "text": text}));
-        }
-    }
-    details
+    joined_reasoning(&reasoning.content)
 }
 
-fn flush_reasoning(messages: &mut Vec<Value>, pending: &mut Vec<Value>) {
-    if pending.is_empty() {
+fn joined_reasoning(blocks: &[String]) -> Option<String> {
+    let text = blocks
+        .iter()
+        .filter(|text| !text.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    (!text.is_empty()).then_some(text)
+}
+
+fn take_reasoning(blocks: &mut Vec<String>) -> Option<String> {
+    joined_reasoning(&std::mem::take(blocks))
+}
+
+/// Attach replayed reasoning to a message, keeping any blocks already there.
+fn attach_reasoning(message: &mut Value, blocks: &mut Vec<String>) {
+    let Some(text) = take_reasoning(blocks) else {
         return;
-    }
+    };
+    let merged = match message.get("reasoning_content").and_then(Value::as_str) {
+        Some(existing) => format!("{existing}\n\n{text}"),
+        None => text,
+    };
+    message["reasoning_content"] = Value::String(merged);
+}
+
+fn flush_reasoning(messages: &mut Vec<Value>, pending: &mut Vec<String>) {
+    let Some(text) = take_reasoning(pending) else {
+        return;
+    };
     messages.push(json!({
         "role": "assistant",
         "content": Value::Null,
-        "reasoning_details": std::mem::take(pending),
+        "reasoning_content": text,
     }));
 }
 
-fn encode_message(message: &Message, reasoning: Vec<Value>) -> Result<Value, UpstreamError> {
+fn encode_message(message: &Message, mut reasoning: Vec<String>) -> Result<Value, UpstreamError> {
     let mut encoded = json!({
         "role": role_name(message.role),
         "content": encode_content(&message.parts)?,
     });
-    if !reasoning.is_empty() {
-        encoded["reasoning_details"] = Value::Array(reasoning);
-    }
+    attach_reasoning(&mut encoded, &mut reasoning);
     Ok(encoded)
 }
 
-fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall, reasoning: Vec<Value>) {
+fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall, mut reasoning: Vec<String>) {
     if let Some(last) = messages.last_mut() {
         let is_assistant = last.get("role").and_then(Value::as_str) == Some("assistant");
         if is_assistant {
-            if !reasoning.is_empty() {
-                match last
-                    .get_mut("reasoning_details")
-                    .and_then(Value::as_array_mut)
-                {
-                    Some(details) => details.extend(reasoning),
-                    None => last["reasoning_details"] = Value::Array(reasoning),
-                }
-            }
+            attach_reasoning(last, &mut reasoning);
             match last.get_mut("tool_calls").and_then(Value::as_array_mut) {
                 Some(calls) => {
                     calls.push(encode_tool_call(call));
@@ -209,9 +229,7 @@ fn attach_tool_call(messages: &mut Vec<Value>, call: &ToolCall, reasoning: Vec<V
         "content": Value::Null,
         "tool_calls": [encode_tool_call(call)],
     });
-    if !reasoning.is_empty() {
-        encoded["reasoning_details"] = Value::Array(reasoning);
-    }
+    attach_reasoning(&mut encoded, &mut reasoning);
     messages.push(encoded);
 }
 

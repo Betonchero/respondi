@@ -102,11 +102,19 @@ async fn create_response(
             .clone()
             .unwrap_or_else(|| state.upstream().default_model().to_owned());
         let pricing = state.catalog().pricing(&model);
-        let frames =
-            assemble::assemble(events, id, model, created_at, request, pricing).map(move |event| {
-                let _permit = &permit;
-                encode_event(&event).map_err(std::io::Error::other)
-            });
+        let frames = assemble::assemble(
+            events,
+            id,
+            model,
+            created_at,
+            request,
+            pricing,
+            state.upstream().reasoning_format(),
+        )
+        .map(move |event| {
+            let _permit = &permit;
+            encode_event(&event).map_err(std::io::Error::other)
+        });
 
         return Response::builder()
             .header(header::CONTENT_TYPE, "text/event-stream")

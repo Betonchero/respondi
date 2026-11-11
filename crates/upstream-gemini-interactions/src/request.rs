@@ -169,14 +169,26 @@ fn encode_input(request: &Request, prefix_len: usize) -> Result<Vec<Value>, Upst
                 }
             },
             Item::Reasoning(reasoning) => {
+                // A thought step's `signature` is required and its `summary`
+                // is optional (ai.google.dev/gemini-api/docs/thinking), unlike
+                // Anthropic, which pairs the signature with the thinking text.
+                // Gemini also binds the signature to its own dialect, so only
+                // an exact `format` match authorizes it and a step without one
+                // could not be valid input anyway.
+                if reasoning.format.as_deref() != Some(crate::REASONING_FORMAT) {
+                    continue;
+                }
+                let Some(signature) = reasoning
+                    .encrypted_content
+                    .as_deref()
+                    .filter(|signature| !signature.is_empty())
+                else {
+                    continue;
+                };
+
                 let mut thought = Map::new();
                 thought.insert("type".to_owned(), Value::String("thought".to_owned()));
-                if let Some(signature) = &reasoning.encrypted_content
-                    && !signature.is_empty()
-                {
-                    thought.insert("signature".to_owned(), Value::String(signature.clone()));
-                    thought_available = true;
-                }
+                thought.insert("signature".to_owned(), Value::String(signature.to_owned()));
                 if !reasoning.summary.is_empty() {
                     thought.insert(
                         "summary".to_owned(),
@@ -189,9 +201,8 @@ fn encode_input(request: &Request, prefix_len: usize) -> Result<Vec<Value>, Upst
                         ),
                     );
                 }
-                if thought.len() > 1 {
-                    steps.push(Value::Object(thought));
-                }
+                steps.push(Value::Object(thought));
+                thought_available = true;
             }
             Item::ToolCall(call) => {
                 call_names.insert(call.call_id.clone(), call.name.clone());

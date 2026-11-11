@@ -16,6 +16,10 @@ bind = "127.0.0.1:8080"
 max_body_bytes = 16777216
 # Maximum number of responses handled at once. Defaults to 64.
 max_concurrent_requests = 64
+# WebSocket connection lifetime, in seconds. The spec limits a connection to
+# 60 minutes; `0` disables the limit. A connection that outlives it receives a
+# `websocket_connection_limit_reached` error before the server closes it.
+websocket_connection_limit_secs = 3600
 
 [upstream]
 # `openai-chat` (OpenAI-compatible Chat Completions),

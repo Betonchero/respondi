@@ -1,8 +1,9 @@
 # Agent guide
 
 `respondi` is a local Rust proxy with one client-facing protocol:
-OpenResponses (`POST /v1/responses`, JSON or SSE). Provider dialects are
-upstream-only. This file is the working contract for changes in this repository.
+OpenResponses (`POST /v1/responses`, JSON or SSE, plus an optional WebSocket
+upgrade on the same route). Provider dialects are upstream-only. This file is
+the working contract for changes in this repository.
 
 ## Crate boundaries
 
@@ -43,10 +44,42 @@ widen the front door or teach the server about a vendor.
 - Preserve unknown request fields through `#[serde(flatten)] extra` where the
   type already does so.
 - Deferred features keep explicit, documented errors:
-  - `previous_response_id` → `previous_response_not_found`
+  - `previous_response_id` → `previous_response_not_found` over HTTP; resolved
+    from connection-local state on WebSocket
   - `/v1/responses/compact` → `not_implemented`
   - `input_file`, `allowed_tools`, `background` → `invalid_request`
-  - `store` is accepted for schema compatibility but not persisted.
+  - `store` is accepted for schema compatibility but is not persisted beyond a
+    WebSocket connection.
+
+## WebSocket transport
+
+- The upgrade is a transport for the same protocol, not a second API. The
+  handler and connection loop live in `crates/server/src/ws.rs`; the wire types
+  (`WebSocketErrorEvent`, the `response.create` parser, message encoding) live
+  in `crates/protocol/src/ws.rs`. Adapters and the IR are unchanged.
+- Upstreams stay HTTP + SSE for every adapter. The Gemini Interactions API has
+  no WebSocket mode (streaming is SSE), and Gemini's Live API is a different,
+  stateful real-time product. Do not bridge a vendor WebSocket into the front
+  door.
+- Client frames are `{"type":"response.create", ...}`. `stream`,
+  `stream_options`, and `background` must be rejected by presence. Server frames
+  are one JSON streaming event each; never add an SSE `data:` prefix or
+  `[DONE]`.
+- Turns are sequential: at most one in-flight response per connection. A
+  connection keeps its most recent turns locally so `store: false` chains can
+  continue; that state is discarded on disconnect, and a missing id is
+  `previous_response_not_found`.
+- A failed turn is exactly one `error` envelope with `status` and
+  `error.code`. Do not send the SSE pair (`error` event plus `response.failed`):
+  the compliance client ends the turn at the first failure message and would
+  misattribute the second one to the next turn.
+- A failed continuation (4xx/5xx) must evict the referenced
+  `previous_response_id`, including failures detected before the upstream call.
+  Resolve orphan `function_call_output` items against the history rather than
+  relying on provider behavior.
+- The connection limit returns `websocket_connection_limit_reached` and then a
+  normal close. Non-limit errors leave the connection usable for a recovery
+  turn.
 
 ## Prompt caching
 
@@ -69,9 +102,9 @@ renames or removal. Never add a new client-facing cache API.
 - Unit tests live beside the code in `#[cfg(test)]` modules.
 - Integration tests live in `crates/*/tests/`. Use the mock upstream for HTTP
   and SSE behavior; use golden JSON for encoded requests and decoded responses.
-- Compliance targets are the HTTP tests listed in `README.md`; run them with
-  `make compliance-mock` locally and against a real upstream when changing the
-  wire surface.
+- Compliance targets are the HTTP and WebSocket tests listed in `README.md`;
+  run them with `make compliance-mock` locally and against a real upstream when
+  changing the wire surface.
 - Required checks before finishing:
   - `cargo fmt --check`
   - `cargo clippy -- -D warnings`

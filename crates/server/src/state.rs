@@ -1,6 +1,7 @@
 //! Shared application state.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use respondi_core::Upstream as UpstreamTrait;
 use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
@@ -17,6 +18,7 @@ pub struct AppState {
     catalog: Arc<CatalogState>,
     client_api_key: Option<String>,
     max_body_bytes: usize,
+    websocket_connection_limit: Duration,
     concurrency: Arc<Semaphore>,
     metrics: Arc<Metrics>,
 }
@@ -29,6 +31,9 @@ impl AppState {
             catalog: CatalogState::from_config(config)?,
             client_api_key: config.server.api_key.clone(),
             max_body_bytes: config.server.max_body_bytes,
+            websocket_connection_limit: Duration::from_secs(
+                config.server.websocket_connection_limit_secs,
+            ),
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
             metrics: Arc::new(Metrics::default()),
         })
@@ -41,6 +46,7 @@ impl AppState {
             catalog: CatalogState::disabled(),
             client_api_key,
             max_body_bytes: 16 * 1024 * 1024,
+            websocket_connection_limit: Duration::from_secs(3600),
             concurrency: Arc::new(Semaphore::new(64)),
             metrics: Arc::new(Metrics::default()),
         }
@@ -49,6 +55,12 @@ impl AppState {
     /// Replace the concurrency limit, for tests.
     pub fn with_max_concurrent_requests(mut self, limit: usize) -> Self {
         self.concurrency = Arc::new(Semaphore::new(limit.max(1)));
+        self
+    }
+
+    /// Replace the WebSocket connection lifetime, for tests. Zero disables it.
+    pub fn with_websocket_connection_limit(mut self, limit: Duration) -> Self {
+        self.websocket_connection_limit = limit;
         self
     }
 
@@ -70,6 +82,11 @@ impl AppState {
     /// The largest accepted request body.
     pub fn max_body_bytes(&self) -> usize {
         self.max_body_bytes
+    }
+
+    /// The WebSocket connection lifetime. Zero means unlimited.
+    pub fn websocket_connection_limit(&self) -> Duration {
+        self.websocket_connection_limit
     }
 
     /// Reserve one concurrency slot, or `None` when the gateway is saturated.

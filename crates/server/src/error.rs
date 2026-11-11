@@ -4,7 +4,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use respondi_core::UpstreamError;
-use respondi_protocol::ProtocolError;
+use respondi_protocol::{ProtocolError, WebSocketErrorEvent};
 use serde_json::{Value, json};
 
 /// An error returned to a client in the OpenResponses error envelope.
@@ -77,7 +77,7 @@ impl ApiError {
     pub fn previous_response_not_found(id: Option<&str>) -> Self {
         let message = match id {
             Some(id) => format!(
-                "previous response {id:?} was not found; this gateway does not implement a response store"
+                "previous response {id:?} was not found; the gateway has no stored response with that id"
             ),
             None => "previous_response_id requires a response store".to_owned(),
         };
@@ -87,6 +87,18 @@ impl ApiError {
             code: "previous_response_not_found".to_owned(),
             message,
             param: Some("previous_response_id".to_owned()),
+        }
+    }
+
+    /// A WebSocket connection outlived the configured limit.
+    pub fn websocket_connection_limit() -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            type_: "invalid_request_error",
+            code: "websocket_connection_limit_reached".to_owned(),
+            message: "the WebSocket connection reached its lifetime limit; open a new connection"
+                .to_owned(),
+            param: None,
         }
     }
 
@@ -110,6 +122,17 @@ impl ApiError {
             message: message.into(),
             param: None,
         }
+    }
+
+    /// The WebSocket error envelope for this failure.
+    pub(crate) fn websocket_event(&self) -> WebSocketErrorEvent {
+        WebSocketErrorEvent::new(
+            self.status.as_u16(),
+            Some(self.type_),
+            self.code.clone(),
+            self.message.clone(),
+            self.param.clone(),
+        )
     }
 }
 

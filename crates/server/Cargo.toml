@@ -37,5 +37,6 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+tokio-tungstenite = "0.29"
 tower = { workspace = true, features = ["util"] }
 wiremock.workspace = true

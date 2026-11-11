@@ -43,6 +43,9 @@ pub struct Server {
     /// The largest number of responses handled at once.
     #[serde(default = "default_max_concurrent_requests")]
     pub max_concurrent_requests: usize,
+    /// The WebSocket connection lifetime, in seconds. `0` disables the limit.
+    #[serde(default = "default_websocket_connection_limit_secs")]
+    pub websocket_connection_limit_secs: u64,
 }
 
 impl Default for Server {
@@ -52,6 +55,7 @@ impl Default for Server {
             api_key: None,
             max_body_bytes: default_max_body_bytes(),
             max_concurrent_requests: default_max_concurrent_requests(),
+            websocket_connection_limit_secs: default_websocket_connection_limit_secs(),
         }
     }
 }
@@ -66,6 +70,10 @@ fn default_max_body_bytes() -> usize {
 
 fn default_max_concurrent_requests() -> usize {
     64
+}
+
+fn default_websocket_connection_limit_secs() -> u64 {
+    3600
 }
 
 /// Upstream provider settings.
@@ -410,6 +418,7 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.server.bind, "127.0.0.1:8080");
         assert_eq!(config.server.max_concurrent_requests, 64);
+        assert_eq!(config.server.websocket_connection_limit_secs, 3600);
         assert_eq!(config.upstream.kind, "openai-chat");
         assert_eq!(config.upstream.default_model, "gpt-4o-mini");
         assert_eq!(config.upstream.connect_timeout_secs, 10);
@@ -434,6 +443,18 @@ mod tests {
         .expect("config");
         assert_eq!(config.upstream.anthropic_version, "2026-10-21");
         assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Off);
+    }
+
+    #[test]
+    fn websocket_connection_limit_is_configurable() {
+        let config: Config = toml::from_str(
+            r#"
+            [server]
+            websocket_connection_limit_secs = 0
+            "#,
+        )
+        .expect("config");
+        assert_eq!(config.server.websocket_connection_limit_secs, 0);
     }
 
     #[test]

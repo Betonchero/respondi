@@ -109,6 +109,135 @@ pub fn response_to_protocol(
     built
 }
 
+/// Convert an OpenResponses request plus earlier turns into an IR request.
+///
+/// `previous_response_id` is transport state, not an upstream field: the
+/// resolved turns arrive as `history`, so the id is cleared before an adapter
+/// sees the request. Only the new request's `instructions` survive; they are
+/// per-request and are never carried over with `previous_response_id`.
+pub fn continuation_request(request: &CreateResponseBody, history: Vec<Item>) -> Request {
+    let mut ir = request_from_protocol(request);
+    ir.previous_response_id = None;
+    if !history.is_empty() {
+        let mut input = history;
+        input.append(&mut ir.input);
+        ir.input = input;
+    }
+    ir
+}
+
+/// Convert response output items back into neutral items.
+///
+/// A continuation needs the prior turn in the same shape the adapters consume,
+/// including the reasoning item's `format`, so it is stored as IR instead of
+/// being reparsed from the wire model later.
+pub fn items_from_protocol(items: &[ItemField]) -> Vec<Item> {
+    items.iter().map(item_field_to_ir).collect()
+}
+
+fn item_field_to_ir(item: &ItemField) -> Item {
+    match item {
+        ItemField::Message {
+            role,
+            content,
+            phase,
+            ..
+        } => Item::Message(Message {
+            role: role_to_ir(*role),
+            parts: content.iter().map(content_part_to_ir).collect(),
+            phase: phase.map(phase_to_ir),
+        }),
+        ItemField::FunctionCall {
+            id,
+            call_id,
+            name,
+            arguments,
+            ..
+        } => Item::ToolCall(ToolCall {
+            id: Some(id.clone()),
+            call_id: call_id.clone(),
+            name: name.clone(),
+            arguments: arguments.clone(),
+        }),
+        ItemField::FunctionCallOutput {
+            call_id, output, ..
+        } => Item::ToolOutput(ToolOutput {
+            call_id: call_id.clone(),
+            parts: input_content_to_parts(output),
+        }),
+        ItemField::Reasoning {
+            id,
+            content,
+            summary,
+            encrypted_content,
+            format,
+        } => Item::Reasoning(Reasoning {
+            id: Some(id.clone()),
+            content: content
+                .as_ref()
+                .map(|parts| reasoning_texts(parts))
+                .unwrap_or_default(),
+            summary: reasoning_texts(summary),
+            encrypted_content: encrypted_content.clone(),
+            format: format.clone(),
+        }),
+        ItemField::Compaction {
+            id,
+            encrypted_content,
+            ..
+        } => Item::Compaction(Compaction {
+            id: Some(id.clone()),
+            encrypted_content: encrypted_content.clone(),
+        }),
+    }
+}
+
+fn content_part_to_ir(part: &ContentPart) -> Part {
+    match part {
+        ContentPart::InputText { text }
+        | ContentPart::OutputText { text, .. }
+        | ContentPart::Text { text } => Part::Text(text.clone()),
+        ContentPart::SummaryText { text } => Part::SummaryText(text.clone()),
+        ContentPart::ReasoningText { text } => Part::ReasoningText(text.clone()),
+        ContentPart::Refusal { refusal } => Part::Refusal(refusal.clone()),
+        ContentPart::InputImage { image_url, detail } => Part::Image {
+            url: image_url.clone().unwrap_or_default(),
+            detail: Some(image_detail_name(*detail)),
+        },
+        ContentPart::InputFile {
+            filename, file_url, ..
+        } => Part::File {
+            filename: filename.clone(),
+            file_data: None,
+            file_url: file_url.clone(),
+        },
+        ContentPart::InputVideo { video_url } => Part::Video {
+            url: video_url.clone(),
+        },
+    }
+}
+
+fn reasoning_texts(parts: &[ContentPart]) -> Vec<String> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::ReasoningText { text } | ContentPart::SummaryText { text } => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn role_to_ir(role: MessageRole) -> Role {
+    match role {
+        MessageRole::User => Role::User,
+        MessageRole::Assistant => Role::Assistant,
+        MessageRole::System => Role::System,
+        MessageRole::Developer => Role::Developer,
+    }
+}
+
 fn input_to_items(input: Option<&InputParam>) -> Vec<Item> {
     match input {
         Some(InputParam::Text(text)) => vec![Item::Message(Message {
@@ -524,5 +653,125 @@ mod tests {
         assert_eq!(item["format"], "anthropic-claude-v1");
         assert_eq!(item["encrypted_content"], "sig_1");
         assert!(item.get("signature").is_none());
+    }
+
+    #[test]
+    fn response_items_round_trip_to_ir() {
+        let items: Vec<ItemField> = serde_json::from_value(serde_json::json!([
+            {
+                "type": "reasoning",
+                "id": "rs_1",
+                "summary": [{"type": "summary_text", "text": "thinking"}],
+                "encrypted_content": "sig_1",
+                "format": "google-gemini-v1",
+            },
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "get_weather",
+                "arguments": "{\"city\":\"Paris\"}",
+                "status": "completed",
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_1",
+                "call_id": "call_1",
+                "output": "sunny",
+                "status": "completed",
+            },
+            {
+                "type": "message",
+                "id": "msg_1",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "done", "annotations": []}],
+            },
+        ]))
+        .expect("items");
+
+        let items = items_from_protocol(&items);
+
+        let Item::Reasoning(reasoning) = &items[0] else {
+            panic!("expected reasoning")
+        };
+        assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
+        assert_eq!(reasoning.format.as_deref(), Some("google-gemini-v1"));
+        assert_eq!(reasoning.summary, vec!["thinking"]);
+
+        let Item::ToolCall(call) = &items[1] else {
+            panic!("expected a tool call")
+        };
+        assert_eq!(call.call_id, "call_1");
+        assert_eq!(call.name, "get_weather");
+
+        let Item::ToolOutput(output) = &items[2] else {
+            panic!("expected a tool output")
+        };
+        assert_eq!(output.call_id, "call_1");
+        assert_eq!(output.parts, vec![Part::Text("sunny".to_owned())]);
+
+        let Item::Message(message) = &items[3] else {
+            panic!("expected a message")
+        };
+        assert_eq!(message.role, Role::Assistant);
+        assert_eq!(message.parts, vec![Part::Text("done".to_owned())]);
+    }
+
+    #[test]
+    fn continuation_prepends_history_and_drops_the_previous_id() {
+        let request: CreateResponseBody = serde_json::from_value(serde_json::json!({
+            "model": "test",
+            "previous_response_id": "resp_prev",
+            "input": "next",
+        }))
+        .expect("request");
+
+        let history = vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("first".to_owned())],
+                phase: None,
+            }),
+            Item::Message(Message {
+                role: Role::Assistant,
+                parts: vec![Part::Text("reply".to_owned())],
+                phase: None,
+            }),
+        ];
+
+        let ir = continuation_request(&request, history);
+
+        assert_eq!(ir.previous_response_id, None);
+        assert_eq!(ir.input.len(), 3);
+        assert_eq!(
+            ir.input[0],
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("first".to_owned())],
+                phase: None,
+            })
+        );
+        assert_eq!(
+            ir.input[2],
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("next".to_owned())],
+                phase: None,
+            })
+        );
+    }
+
+    #[test]
+    fn continuation_uses_only_the_new_instructions() {
+        let request: CreateResponseBody = serde_json::from_value(serde_json::json!({
+            "previous_response_id": "resp_prev",
+            "input": "next",
+        }))
+        .expect("request");
+
+        let ir = continuation_request(&request, Vec::new());
+        assert_eq!(ir.instructions, None);
+        assert_eq!(ir.input.len(), 1);
     }
 }

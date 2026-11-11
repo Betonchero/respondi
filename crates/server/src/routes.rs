@@ -22,7 +22,10 @@ use crate::state::AppState;
 /// Build the route table.
 pub fn router(state: AppState) -> Router {
     let mut responses = Router::new()
-        .route("/v1/responses", post(create_response))
+        .route(
+            "/v1/responses",
+            post(create_response).get(crate::ws::upgrade_handler),
+        )
         .route("/v1/responses/compact", post(compact_response));
     if state.catalog().enabled() {
         responses = responses.route("/v1/models", get(list_models));

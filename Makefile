@@ -1,10 +1,11 @@
-.PHONY: check fmt lint test deny build compliance compliance-mock docker docker-run
+.PHONY: check fmt lint test deny build compliance compliance-ws compliance-mock docker docker-run
 
 COMPLIANCE_DIR ?= ../openresponses
 BASE_URL ?= http://127.0.0.1:8080/v1
 API_KEY ?= test
 MODEL ?= gpt-4o-mini
 FILTER ?=
+WS_TESTS = websocket-response,websocket-sequential-responses,websocket-continuation,websocket-reconnect-store-false-recovery,websocket-previous-response-not-found,websocket-failed-continuation-evicts-cache
 
 check: fmt lint test deny
 
@@ -29,6 +30,9 @@ compliance:
 		--api-key $(API_KEY) \
 		--model $(MODEL) \
 		$(if $(FILTER),--filter "$(FILTER)",)
+
+compliance-ws:
+	$(MAKE) compliance FILTER=$(if $(FILTER),$(FILTER),$(WS_TESTS))
 
 compliance-mock:
 	./scripts/compliance-mock.sh

@@ -4,11 +4,11 @@
 
 `respondi` is a small, local, OpenResponses-compatible gateway written in
 Rust. It is designed to expose a single client contract — OpenResponses
-(`POST /v1/responses`, JSON and SSE) — and translate requests to upstream
-providers such as OpenAI Chat Completions, the Gemini Interactions API, or the
-Anthropic Messages API. Provider-specific dialects stay behind the adapter
-layer, so clients never speak Chat Completions, Anthropic Messages, or Gemini
-interactions directly.
+(`POST /v1/responses`, JSON and SSE, plus an optional WebSocket upgrade on the
+same route) — and translate requests to upstream providers such as OpenAI Chat
+Completions, the Gemini Interactions API, or the Anthropic Messages API.
+Provider-specific dialects stay behind the adapter layer, so clients never
+speak Chat Completions, Anthropic Messages, or Gemini interactions directly.
 
 ## Build
 
@@ -52,6 +52,38 @@ Forwards requests to an OpenAI Chat Completions, Gemini Interactions, or
 Anthropic Messages upstream and supports both JSON responses and streaming SSE
 (`"stream": true`).
 
+### WebSocket transport
+
+The same events are also available over a persistent WebSocket at
+`/v1/responses`. Send one `response.create` message per turn and read one JSON
+streaming event per text frame (no `data:` prefix, no `[DONE]`). Turns on one
+connection run sequentially.
+
+```sh
+websocat ws://127.0.0.1:8080/v1/responses
+{"type":"response.create","model":"gpt-4o-mini","store":false,"input":"Say hello."}
+```
+
+- `stream`, `stream_options`, and `background` are rejected; the transport is
+  always streaming.
+- `previous_response_id` resolves against connection-local state, so a
+  `store: false` chain can continue on the same socket without persistence. A
+  new socket cannot see it and returns `previous_response_not_found`.
+- A failed turn is one `{"type":"error","status":...,"error":{...}}` envelope;
+  the connection stays usable. A continuation failure evicts the referenced
+  response id.
+- Connections are capped at 60 minutes
+  (`server.websocket_connection_limit_secs`); the server sends
+  `websocket_connection_limit_reached` and closes. Reconnect and, when the old
+  chain is gone, start a new response with the full input context.
+- Setting `server.api_key` protects the upgrade handshake like any other
+  request.
+
+Upstream transport does not change: adapters always call the provider over
+HTTP and stream over SSE. In particular, the Gemini Interactions API has no
+WebSocket mode — its streaming is SSE — and Gemini's Live API is a different,
+stateful real-time product that this gateway does not use.
+
 ### Adapter specific details
 
 Gemini uses the Interactions API in stateless mode (`store: false`), so full
@@ -68,10 +100,13 @@ system/developer messages that appear after the conversation starts are sent
 positionally as `user_input` steps. This keeps `system_instruction` unchanged
 when an instruction is added mid-conversation, so the cached prefix survives.
 
-Response storage is not implemented yet, so `previous_response_id` returns
-`previous_response_not_found`, and `POST /v1/responses/compact` returns
-`not_implemented`. `store` is accepted for schema compatibility but responses
-are not persisted. WebSocket transport and `/responses/compact` are deferred.
+Persistent response storage is not implemented yet. Over HTTP,
+`previous_response_id` returns `previous_response_not_found`;
+`POST /v1/responses/compact` returns `not_implemented`; and `store` is accepted
+for schema compatibility but responses are not persisted. The WebSocket
+transport keeps the most recent turns for `previous_response_id` in
+connection-local memory, which is why `store: false` continuation works on a
+live socket and fails with `previous_response_not_found` after a reconnect.
 The Gemini adapter also rejects `background: true`, item references,
 compaction input, and video/file input; it supports text and image content.
 
@@ -109,6 +144,7 @@ bind = "127.0.0.1:8080"
 # api_key = "env:RESPONDI_API_KEY"
 max_body_bytes = 16777216
 max_concurrent_requests = 64
+websocket_connection_limit_secs = 3600
 
 [upstream]
 kind = "openai-chat"
@@ -171,6 +207,11 @@ upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
 with linear backoff. Requests beyond `max_concurrent_requests` receive a
 `too_many_requests` error. Each request gets an `x-request-id` response header,
 and completion logs include the status and latency.
+
+`websocket_connection_limit_secs` (default `3600`) is the lifetime of one
+WebSocket connection; set it to `0` to disable the limit. The spec's 60-minute
+cap is the default. `max_body_bytes` also caps one WebSocket message; a larger
+frame is rejected at the transport layer.
 
 ### Request transforms
 
@@ -356,16 +397,42 @@ make compliance \
 Set `FILTER=streaming-response` to run one test. Override `COMPLIANCE_DIR` when
 the suite is checked out somewhere other than `../openresponses`.
 
-The same eight HTTP tests run against a deterministic mock upstream, with no
-provider key, via:
+The HTTP and WebSocket suites also run against a deterministic mock upstream,
+with no provider key, via:
 
 ```sh
 make compliance-mock
 ```
 
-CI runs that target on every push. The remaining suite cases cover WebSocket
-transport and `/responses/compact`, which v0 defers; they fail by design with
-`not_implemented` or a refused WebSocket connection.
+The WebSocket transport has its own compliance cases. They need a server-side
+runtime with header support on the handshake, which the suite provides when run
+from Bun. Run them with a local gateway and a real upstream configured:
+
+```sh
+make compliance-ws \
+  BASE_URL=http://127.0.0.1:8080/v1 \
+  API_KEY=test \
+  MODEL=nvidia/nemotron-3.5-super-vl:free
+```
+
+| Test | Mock | OpenAI-compatible | Gemini Interactions |
+|---|---|---|---|
+| `websocket-response` | pass | pass | pass |
+| `websocket-sequential-responses` | pass | pass | pass |
+| `websocket-continuation` | pass | pass | pass |
+| `websocket-reconnect-store-false-recovery` | pass | pass | pass |
+| `websocket-previous-response-not-found` | pass | pass | pass |
+| `websocket-failed-continuation-evicts-cache` | pass | pass | pass |
+| `websocket-compact-new-chain` | needs `/responses/compact` (store phase) | — | — |
+
+The real-upstream WebSocket columns were verified with NVIDIA NIM
+(`nvidia/nemotron-3.5-bolt-e4b`) and `gemini-3.5-flash-lite`: 6/6 each. Use a
+fast, non-thinking model for the suite; slower reasoning models can exceed the
+suite's 30-second per-request timeout even when the gateway is fine.
+
+CI runs the mock HTTP and WebSocket cases on every push. The remaining suite
+case, `websocket-compact-new-chain`, depends on `/responses/compact`, which is
+still `not_implemented` until the store phase.
 
 ## Docker
 

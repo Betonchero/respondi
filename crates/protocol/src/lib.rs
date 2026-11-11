@@ -16,6 +16,7 @@ pub mod request;
 pub mod response;
 pub mod sse;
 pub mod tools;
+pub mod ws;
 
 pub use builder::ResponseBuilder;
 pub use content::{
@@ -47,6 +48,7 @@ pub use tools::{
     AllowedToolChoice, AllowedToolsParam, FunctionTool, FunctionToolChoice, FunctionToolParam,
     ResponsesToolParam, SpecificFunctionParam, Tool, ToolChoice, ToolChoiceParam,
 };
+pub use ws::{WebSocketError, WebSocketErrorEvent};
 
 /// The OpenResponses specification version this crate targets.
 pub const PROTOCOL_VERSION: &str = "2026-04-24";

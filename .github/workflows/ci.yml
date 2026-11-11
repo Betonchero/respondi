@@ -39,10 +39,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
-      - name: Run HTTP compliance suite against the mock upstream
+      - name: Run HTTP and WebSocket compliance suites against the mock upstream
         env:
           COMPLIANCE_DIR: ${{ github.workspace }}/.compliance/openresponses
-          FILTER: basic-response,system-prompt,multi-turn,tool-calling,image-input,assistant-phase,response-output-phase-schema,streaming-response
+          FILTER: basic-response,system-prompt,multi-turn,tool-calling,image-input,assistant-phase,response-output-phase-schema,streaming-response,websocket-response,websocket-sequential-responses,websocket-continuation,websocket-reconnect-store-false-recovery,websocket-previous-response-not-found,websocket-failed-continuation-evicts-cache
         run: ./scripts/compliance-mock.sh
 
   docker:

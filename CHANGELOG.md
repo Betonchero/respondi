@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- WebSocket transport for `/v1/responses`: `response.create` turns over one
+  connection, the same streaming events as SSE (one JSON object per text
+  frame, no `data:` prefix), sequential turns, connection-local
+  `previous_response_id` continuation for `store: false`, the
+  `WebSocketErrorEvent` envelope, a 60-minute connection limit
+  (`server.websocket_connection_limit_secs`), and eviction of a failed
+  continuation's response id. Upstream adapters stay on HTTP + SSE; the Gemini
+  Interactions API has no WebSocket mode, and Gemini's Live API is a different
+  product.
 - Anthropic Messages upstream adapter (`upstream.kind = "anthropic-messages"`)
   targeting the latest Messages API: positional mid-conversation system
   messages, tools and tool results, adaptive thinking with

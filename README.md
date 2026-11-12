@@ -12,7 +12,7 @@ speak Chat Completions, Anthropic Messages, or Gemini interactions directly.
 
 ## Build
 
-Requires a stable Rust toolchain (edition 2024, MSRV 1.85).
+Requires a stable Rust toolchain (edition 2024, MSRV 1.90).
 
 ```sh
 cargo build
@@ -66,9 +66,10 @@ websocat ws://127.0.0.1:8080/v1/responses
 
 - `stream`, `stream_options`, and `background` are rejected; the transport is
   always streaming.
-- `previous_response_id` resolves against connection-local state, so a
-  `store: false` chain can continue on the same socket without persistence. A
-  new socket cannot see it and returns `previous_response_not_found`.
+- `previous_response_id` resolves against connection-local state first, then the
+  configured store. A `store: false` chain can continue on the same socket
+  without persistence; after a reconnect it returns
+  `previous_response_not_found` unless the turn was stored.
 - A failed turn is one `{"type":"error","status":...,"error":{...}}` envelope;
   the connection stays usable. A continuation failure evicts the referenced
   response id.
@@ -100,13 +101,6 @@ system/developer messages that appear after the conversation starts are sent
 positionally as `user_input` steps. This keeps `system_instruction` unchanged
 when an instruction is added mid-conversation, so the cached prefix survives.
 
-Persistent response storage is not implemented yet. Over HTTP,
-`previous_response_id` returns `previous_response_not_found`;
-`POST /v1/responses/compact` returns `not_implemented`; and `store` is accepted
-for schema compatibility but responses are not persisted. The WebSocket
-transport keeps the most recent turns for `previous_response_id` in
-connection-local memory, which is why `store: false` continuation works on a
-live socket and fails with `previous_response_not_found` after a reconnect.
 The Gemini adapter also rejects `background: true`, item references,
 compaction input, and video/file input; it supports text and image content.
 
@@ -134,6 +128,11 @@ default. Environment variables override the file:
 |---|---|
 | `RESPONDI_BIND` | `server.bind` |
 | `RESPONDI_SCRIPTS_DIR` | `upstream.scripts_dir` |
+| `RESPONDI_CATALOG_CACHE_DIR` | `catalog.cache_dir` |
+| `RESPONDI_STORE_BACKEND` | `store.backend` |
+| `RESPONDI_STORE_PATH` | `store.path` |
+| `RESPONDI_STORE_RETENTION` | `store.retention` |
+| `RESPONDI_STORE_MAX_BYTES` | `store.max_bytes` |
 | `RUST_LOG` | `logging.level` |
 
 Secrets use `env:NAME` values so they stay out of the file:
@@ -155,6 +154,12 @@ timeout_secs = 120
 connect_timeout_secs = 10
 retry_attempts = 2
 retry_backoff_ms = 250
+
+[store]
+backend = "off" # or "redb"
+path = "respondi.db" # in a container, use a writable volume such as /data
+retention = "7d" # "24h", "1h 30m", or "0s" for no expiry
+max_bytes = 268435456
 
 [logging]
 level = "info"
@@ -201,6 +206,31 @@ Two settings are specific to this adapter:
   conversation prefix, so each turn reads the previous one from cache. Set it
   to `off` for one-shot prompts that would only pay the cache-write premium, or
   for a legacy Bedrock integration, which rejects the top-level field.
+
+### Response store
+
+`previous_response_id` is gateway state. Set `store.backend = "redb"` to persist
+turns in a single local database file; the default `off` keeps the gateway
+stateless and works with a read-only filesystem.
+
+Persistence is explicit per request: only `store: true` writes a turn. Omitted
+or `store: false` never persists, and `store: true` without a configured
+backend returns `400 invalid_request`. `response.store` reports whether the turn
+was actually written. A `previous_response_id` that is absent, expired, or was
+never stored returns `previous_response_not_found`; `/v1/responses/compact`
+remains `not_implemented`.
+
+A stored turn contains the resolved input and output items only. `instructions`,
+tools, sampling parameters, metadata, and `prompt_cache_key` stay per request and
+are never replayed by `previous_response_id`. On a continuation the gateway
+prepends the prior input and output, then sends the new request's input and its
+own instructions.
+
+`retention` accepts duration strings and defaults to `7d`; `0s` disables expiry.
+Sub-second values are rejected because expiry has one-second resolution.
+`max_bytes` caps the database; the oldest turns are evicted first. The file is
+plaintext local storage, so mount it on a trusted volume and treat access to it
+as access to conversation history.
 
 Requests must use `application/json` (or a `+json` media type). Transient
 upstream failures (timeouts, connection errors, 408, 429, and 5xx) are retried
@@ -423,7 +453,7 @@ make compliance-ws \
 | `websocket-reconnect-store-false-recovery` | pass | pass | pass |
 | `websocket-previous-response-not-found` | pass | pass | pass |
 | `websocket-failed-continuation-evicts-cache` | pass | pass | pass |
-| `websocket-compact-new-chain` | needs `/responses/compact` (store phase) | — | — |
+| `websocket-compact-new-chain` | needs `/responses/compact` (compaction phase) | — | — |
 
 The real-upstream WebSocket columns were verified with NVIDIA NIM
 (`nvidia/nemotron-3.5-bolt-e4b`) and `gemini-3.5-flash-lite`: 6/6 each. Use a
@@ -432,7 +462,7 @@ suite's 30-second per-request timeout even when the gateway is fine.
 
 CI runs the mock HTTP and WebSocket cases on every push. The remaining suite
 case, `websocket-compact-new-chain`, depends on `/responses/compact`, which is
-still `not_implemented` until the store phase.
+still `not_implemented` until compaction is implemented.
 
 ## Docker
 
@@ -468,6 +498,30 @@ Compose runs the same image with the hardened defaults:
 ```sh
 OPENAI_API_KEY=... docker compose -f docker/compose.yaml up --build
 ```
+
+The compose file enables the response store and mounts the `respondi-data`
+named volume at `/data`, so `store: true` turns survive container restarts while
+the root filesystem stays read-only. `/data` is owned by `65532:65532` in the
+image. If the backend is enabled but its path is not writable, the server fails
+at startup instead of accepting turns it cannot persist.
+
+For a bind mount, create the directory with matching ownership:
+
+```sh
+mkdir -p ./respondi-data
+sudo chown 65532:65532 ./respondi-data
+docker run --rm -p 127.0.0.1:8080:8080 \
+  --read-only --cap-drop=ALL --security-opt no-new-privileges \
+  -e RESPONDI_STORE_BACKEND=redb \
+  -e RESPONDI_STORE_PATH=/data/respondi.db \
+  -v "$PWD/respondi-data:/data" \
+  respondi:local
+```
+
+Back up the store by copying the single database file while the gateway is
+stopped, or by snapshotting the volume. Deleting that file removes all stored
+turns. On Kubernetes, use an `emptyDir` for disposable storage or a PVC for
+durable storage, and set `fsGroup: 65532` so the non-root process can write it.
 
 Podman and rootless Docker work with the same flags. For Kubernetes, use a
 `securityContext` like:

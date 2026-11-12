@@ -138,6 +138,19 @@ mode = "fill"
 # [catalog.models_dev.aliases]
 # "deepseek-flash" = "deepseek/deepseek-v4.1-flash"
 
+[store]
+# Persistence for `previous_response_id`. `off` keeps the gateway stateless;
+# `redb` writes turns requested with `store: true` to a local database file.
+backend = "off"
+# Database file. Defaults to "respondi.db". In a container, mount a writable
+# volume and point this at it (for example /data/respondi.db).
+path = "respondi.db"
+# How long a turn remains resolvable: "7d", "24h", "1h 30m", or "0s" for no
+# expiry. Stored expiry has one-second resolution.
+retention = "7d"
+# Total on-disk budget. Oldest turns are evicted first when it is exceeded.
+max_bytes = 268435456
+
 [logging]
 level = "info"
 format = "text" # or "json"

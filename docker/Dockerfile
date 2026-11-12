@@ -13,6 +13,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
+RUN mkdir -p /data
+
 RUN case "$TARGETARCH" in \
         amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
         arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
@@ -26,6 +28,9 @@ RUN case "$TARGETARCH" in \
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /usr/local/bin/respondi /usr/local/bin/respondi
+# The optional store writes here. The directory is owned by the nonroot user
+# so a named or bind-mounted volume can be used with a read-only rootfs.
+COPY --from=builder --chown=65532:65532 /data /data
 
 # Inside a container the process must listen on all interfaces to be reachable.
 ENV RESPONDI_BIND=0.0.0.0:8080

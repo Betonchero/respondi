@@ -59,7 +59,7 @@ pub fn request_from_protocol(request: &CreateResponseBody) -> Request {
             .map(reasoning_effort_to_ir),
         stream: request.stream.unwrap_or(false),
         background: request.background.unwrap_or(false),
-        store: request.store.unwrap_or(true),
+        store: request.store.unwrap_or(false),
         metadata: request.metadata.clone().unwrap_or_default(),
         safety_identifier: request.safety_identifier.clone(),
         prompt_cache_key: request.prompt_cache_key.clone(),

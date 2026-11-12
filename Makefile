@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test deny build compliance compliance-ws compliance-mock docker docker-run
+.PHONY: check fmt lint test deny build compliance compliance-ws compliance-mock docker docker-run docker-run-store
 
 COMPLIANCE_DIR ?= ../openresponses
 BASE_URL ?= http://127.0.0.1:8080/v1
@@ -43,4 +43,12 @@ docker:
 docker-run:
 	docker run --rm -p 127.0.0.1:8080:8080 \
 		--read-only --cap-drop=ALL --security-opt no-new-privileges \
+		respondi:local
+
+docker-run-store:
+	docker run --rm -p 127.0.0.1:8080:8080 \
+		--read-only --cap-drop=ALL --security-opt no-new-privileges \
+		-e RESPONDI_STORE_BACKEND=redb \
+		-e RESPONDI_STORE_PATH=/data/respondi.db \
+		-v respondi-data:/data \
 		respondi:local

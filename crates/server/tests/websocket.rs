@@ -14,7 +14,9 @@ use respondi_ir::{
 };
 use respondi_protocol::StreamingEvent;
 use respondi_server::{AppState, app};
+use respondi_store::RedbStore;
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -532,4 +534,112 @@ async fn plain_get_is_not_an_upgrade() {
         "unexpected status {}",
         response.status()
     );
+}
+
+fn state_with_store(upstream: MockUpstream, dir: &TempDir) -> AppState {
+    let store =
+        RedbStore::open(dir.path().join("respondi.db"), Duration::ZERO, 1 << 20).expect("store");
+    AppState::new(Arc::new(upstream), None).with_store(Arc::new(store))
+}
+
+#[tokio::test]
+async fn store_true_survives_a_reconnect() {
+    let upstream = MockUpstream::default();
+    let dir = TempDir::new().expect("tempdir");
+    let url = spawn(state_with_store(upstream.clone(), &dir)).await;
+
+    let mut first_socket = connect(&url).await;
+    send(
+        &mut first_socket,
+        json!({"type": "response.create", "store": true, "input": "remember cobalt"}),
+    )
+    .await;
+    let (_, first) = read_turn(&mut first_socket).await;
+    assert_eq!(first["response"]["store"], true);
+    let response_id = first["response"]["id"].as_str().expect("id").to_owned();
+    drop(first_socket);
+
+    let mut socket = connect(&url).await;
+    send(
+        &mut socket,
+        json!({
+            "type": "response.create",
+            "previous_response_id": response_id,
+            "input": "what word?",
+        }),
+    )
+    .await;
+    let (_, second) = read_turn(&mut socket).await;
+    assert_eq!(second["type"], "response.completed");
+
+    let requests = upstream.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].input.len(), 3);
+    assert_eq!(
+        requests[1].input[0],
+        Item::Message(Message {
+            role: Role::User,
+            parts: vec![Part::Text("remember cobalt".to_owned())],
+            phase: None,
+        })
+    );
+    assert_eq!(
+        requests[1].input[2],
+        Item::Message(Message {
+            role: Role::User,
+            parts: vec![Part::Text("what word?".to_owned())],
+            phase: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn store_false_is_not_persisted_across_a_reconnect() {
+    let upstream = MockUpstream::default();
+    let dir = TempDir::new().expect("tempdir");
+    let url = spawn(state_with_store(upstream, &dir)).await;
+
+    let mut first_socket = connect(&url).await;
+    send(
+        &mut first_socket,
+        json!({"type": "response.create", "store": false, "input": "remember copper"}),
+    )
+    .await;
+    let (_, first) = read_turn(&mut first_socket).await;
+    assert_eq!(first["response"]["store"], false);
+    let response_id = first["response"]["id"].as_str().expect("id").to_owned();
+    drop(first_socket);
+
+    let mut socket = connect(&url).await;
+    send(
+        &mut socket,
+        json!({
+            "type": "response.create",
+            "previous_response_id": response_id,
+            "input": "continue",
+        }),
+    )
+    .await;
+    let (_, missed) = read_turn(&mut socket).await;
+    assert_eq!(missed["type"], "error");
+    assert_eq!(missed["error"]["code"], "previous_response_not_found");
+}
+
+#[tokio::test]
+async fn store_true_without_a_backend_is_rejected() {
+    let upstream = MockUpstream::default();
+    let url = spawn(AppState::new(Arc::new(upstream), None)).await;
+    let mut socket = connect(&url).await;
+
+    send(
+        &mut socket,
+        json!({"type": "response.create", "store": true, "input": "hello"}),
+    )
+    .await;
+    let (_, error) = read_turn(&mut socket).await;
+
+    assert_eq!(error["type"], "error");
+    assert_eq!(error["status"], 400);
+    assert_eq!(error["error"]["code"], "invalid_request");
+    assert_eq!(error["error"]["param"], "store");
 }

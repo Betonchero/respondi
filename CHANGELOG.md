@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optional response store for `previous_response_id`: an explicitly
+  `store: true` request persists the resolved input and output items in a local
+  `redb` database, and a later request can continue from that turn over HTTP or
+  WebSocket. Instructions, tools, sampling parameters, metadata, and
+  `prompt_cache_key` are never carried. Configure with `[store]` (`backend =
+  "redb"`, `path`, duration-string `retention`, and `max_bytes`); `response.store`
+  reports whether persistence actually succeeded.
+- Docker deployment path for persistence: a writable `/data` directory owned by
+  the non-root user, a named volume in compose, and `make docker-run-store`.
 - WebSocket transport for `/v1/responses`: `response.create` turns over one
   connection, the same streaming events as SSE (one JSON object per text
   frame, no `data:` prefix), sequential turns, connection-local
@@ -46,6 +55,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Response persistence is opt-in: only an explicit `store: true` writes a turn.
+  Omitted or `store: false` never persists, and `response.store` is `false`
+  unless the write succeeded. `store: true` without a configured backend is
+  `400 invalid_request`.
+- The workspace MSRV is now Rust 1.90, required by `redb` 4.5.
 - Anthropic Messages requests now ask for automatic prompt caching by default,
   so a multi-turn conversation reads its earlier turns at the cache-read rate.
   This adds a cache-write charge when a prompt is cacheable and never read
@@ -112,13 +126,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Known limitations
 
-- Responses are not persisted; `store` is accepted for schema compatibility.
-- WebSocket transport and `/responses/compact` are not implemented.
+- `/responses/compact` is not implemented.
 - File and video input are rejected by the OpenAI Chat adapter.
 - `allowed_tools` tool choice is rejected by the OpenAI Chat adapter.
-- The Gemini adapter is stateless and rejects `previous_response_id`,
-  background execution, item references, and compaction. It accepts text and
-  image content and replays tool results without requiring thought signatures.
-- The Anthropic Messages adapter rejects `background`, `previous_response_id`,
-  `allowed_tools`, video input, compaction, and item references. It sends a
-  default `max_tokens` when the request omits `max_output_tokens`.
+- The Gemini adapter is stateless and rejects background execution, item
+  references, and compaction. It accepts text and image content and replays
+  tool results without requiring thought signatures.
+- The Anthropic Messages adapter rejects `background`, `allowed_tools`, video
+  input, compaction, and item references. It sends a default `max_tokens` when
+  the request omits `max_output_tokens`.

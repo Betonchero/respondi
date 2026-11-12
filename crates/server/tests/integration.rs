@@ -1,10 +1,15 @@
 //! End-to-end HTTP tests against a mock upstream.
 
+use std::time::Duration;
+
+use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use respondi_server::config::{Config, Upstream};
+use respondi_server::config::{Config, StoreConfig, Upstream};
 use respondi_server::{AppState, app};
+use respondi_store::{Store, StoreError, StoredTurn};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -328,4 +333,277 @@ async fn round_trips_anthropic_thinking_signatures() {
     assert_eq!(assistant["content"][0]["type"], "thinking");
     assert_eq!(assistant["content"][0]["thinking"], "plan");
     assert_eq!(assistant["content"][0]["signature"], "sig_1");
+}
+
+fn state_with_store(base_url: String, dir: &TempDir) -> AppState {
+    let config = Config {
+        upstream: Upstream {
+            base_url,
+            api_key: Some("test-key".to_owned()),
+            ..Default::default()
+        },
+        store: StoreConfig {
+            backend: "redb".to_owned(),
+            path: dir.path().join("respondi.db").display().to_string(),
+            retention: Duration::ZERO,
+            max_bytes: 1 << 20,
+        },
+        ..Default::default()
+    };
+    AppState::from_config(&config).expect("state")
+}
+
+fn chat_response(text: &str) -> Value {
+    json!({
+        "id": "chatcmpl_1",
+        "model": "gpt-test",
+        "choices": [{
+            "message": {"role": "assistant", "content": text},
+            "finish_reason": "stop"
+        }]
+    })
+}
+
+#[tokio::test]
+async fn stores_and_continues_a_turn() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(chat_response("Hello from upstream")),
+        )
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().expect("tempdir");
+    let state = state_with_store(server.uri(), &dir);
+
+    let (status, first) = post(
+        app(state.clone()),
+        json!({"model": "gpt-test", "store": true, "input": "remember cobalt"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["store"], true);
+    let response_id = first["id"].as_str().expect("id").to_owned();
+
+    let (status, second) = post(
+        app(state),
+        json!({
+            "model": "gpt-test",
+            "previous_response_id": response_id,
+            "input": "what word?",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["store"], false);
+
+    let requests = server.received_requests().await.expect("upstream requests");
+    assert_eq!(requests.len(), 2);
+    let continued: Value = serde_json::from_slice(&requests[1].body).expect("upstream body");
+    let messages = continued["messages"].as_array().expect("messages");
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"], "remember cobalt");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["content"], "Hello from upstream");
+    assert_eq!(messages[2]["role"], "user");
+    assert_eq!(messages[2]["content"], "what word?");
+}
+
+#[tokio::test]
+async fn omitted_store_does_not_persist() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response("ok")))
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().expect("tempdir");
+    let state = state_with_store(server.uri(), &dir);
+
+    let (status, first) = post(
+        app(state.clone()),
+        json!({"model": "gpt-test", "input": "hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["store"], false);
+    let response_id = first["id"].as_str().expect("id").to_owned();
+
+    let (status, body) = post(
+        app(state),
+        json!({
+            "model": "gpt-test",
+            "previous_response_id": response_id,
+            "input": "continue",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "previous_response_not_found");
+}
+
+#[tokio::test]
+async fn store_true_without_a_backend_is_invalid() {
+    let server = MockServer::start().await;
+    let (status, body) = post(
+        app(state(server.uri())),
+        json!({"model": "gpt-test", "store": true, "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
+    assert_eq!(body["error"]["param"], "store");
+}
+
+#[tokio::test]
+async fn streaming_persists_the_terminal_turn() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().expect("tempdir");
+    let state = state_with_store(server.uri(), &dir);
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/responses")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "gpt-test", "store": true, "input": "hello", "stream": true})
+                .to_string(),
+        ))
+        .expect("request");
+    let response = app(state.clone()).oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+
+    let terminal = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find(|event| event["type"] == "response.completed")
+        .expect("terminal event");
+    assert_eq!(terminal["response"]["store"], true);
+    let response_id = terminal["response"]["id"].as_str().expect("id").to_owned();
+
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response("ok")))
+        .mount(&server)
+        .await;
+
+    let (status, body) = post(
+        app(state),
+        json!({
+            "model": "gpt-test",
+            "previous_response_id": response_id,
+            "input": "continue",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+}
+
+struct FailingStore;
+
+#[async_trait]
+impl Store for FailingStore {
+    async fn get(&self, _id: &str) -> Result<Option<StoredTurn>, StoreError> {
+        Ok(None)
+    }
+
+    async fn put(&self, _turn: StoredTurn) -> Result<(), StoreError> {
+        Err(StoreError::Backend("disk full".to_owned()))
+    }
+
+    async fn prune(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn persistence_failure_keeps_the_response() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response("ok")))
+        .mount(&server)
+        .await;
+    let state = state(server.uri()).with_store(std::sync::Arc::new(FailingStore));
+
+    let (status, body) = post(
+        app(state),
+        json!({"model": "gpt-test", "store": true, "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "completed");
+    assert_eq!(body["store"], false);
+}
+
+#[tokio::test]
+async fn continuation_does_not_carry_instructions_or_tools() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response("ok")))
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().expect("tempdir");
+    let state = state_with_store(server.uri(), &dir);
+
+    let (status, first) = post(
+        app(state.clone()),
+        json!({
+            "model": "gpt-test",
+            "store": true,
+            "instructions": "first instructions",
+            "input": "hello",
+            "tools": [{
+                "type": "function",
+                "name": "get_weather",
+                "description": "Weather lookup",
+                "parameters": {"type": "object"}
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response_id = first["id"].as_str().expect("id").to_owned();
+
+    let (status, second) = post(
+        app(state),
+        json!({
+            "model": "gpt-test",
+            "previous_response_id": response_id.clone(),
+            "input": "again",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["previous_response_id"], response_id);
+
+    let requests = server.received_requests().await.expect("upstream requests");
+    let body: Value = serde_json::from_slice(&requests[1].body).expect("upstream body");
+    let encoded = body.to_string();
+    assert!(!encoded.contains("first instructions"));
+    assert!(!encoded.contains("get_weather"));
 }

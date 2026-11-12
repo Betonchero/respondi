@@ -5,7 +5,7 @@
 //! streaming events go back as one JSON object per text frame. Upstreams stay
 //! on their normal HTTP + SSE path.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -18,6 +18,7 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 use tracing::{Instrument, info, warn};
 
+use crate::conversation;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -128,12 +129,43 @@ async fn handle_text_frame(
         .await;
     }
 
+    let should_store = request.store == Some(true);
+    if should_store && state.store().is_none() {
+        return fail_turn(
+            socket,
+            cache,
+            referenced,
+            ApiError::invalid(
+                Some("store"),
+                "the gateway is not configured to store responses",
+            ),
+        )
+        .await;
+    }
+
     let history = match referenced.as_deref() {
         Some(id) => match cache.history(id) {
             Some(history) => history,
-            None => {
-                return send_error(socket, &ApiError::previous_response_not_found(Some(id))).await;
-            }
+            None => match state.store() {
+                Some(store) => match store.get(id).await {
+                    Ok(Some(turn)) => conversation::history(turn),
+                    Ok(None) => {
+                        return send_error(
+                            socket,
+                            &ApiError::previous_response_not_found(Some(id)),
+                        )
+                        .await;
+                    }
+                    Err(error) => {
+                        warn!(error = %error, previous_response_id = %id, "failed to load response turn");
+                        return send_error(socket, &ApiError::internal(error.to_string())).await;
+                    }
+                },
+                None => {
+                    return send_error(socket, &ApiError::previous_response_not_found(Some(id)))
+                        .await;
+                }
+            },
         },
         None => Vec::new(),
     };
@@ -142,7 +174,7 @@ async fn handle_text_frame(
     // The client cannot send `stream`, but the WebSocket always streams.
     ir.stream = true;
 
-    if referenced.is_some() && !tool_outputs_resolve(&ir.input) {
+    if referenced.is_some() && !conversation::tool_outputs_resolve(&ir.input) {
         return fail_turn(
             socket,
             cache,
@@ -156,6 +188,8 @@ async fn handle_text_frame(
     }
 
     let resolved_input = ir.input.clone();
+    let parent_id = referenced.clone();
+    let store = state.store().cloned();
     let model = request
         .model
         .clone()
@@ -223,8 +257,16 @@ async fn handle_text_frame(
                 evict(cache, &referenced);
                 return send_envelope(socket, &envelope).await;
             }
-            EventWait::Event(event) => {
-                let terminal = terminal_response(&event);
+            EventWait::Event(mut event) => {
+                if should_store
+                    && let Some(response) = conversation::terminal_response_mut(&mut event)
+                {
+                    let turn =
+                        conversation::turn(response, resolved_input.clone(), parent_id.clone());
+                    response.store = conversation::persist(store.as_ref(), turn).await;
+                }
+                let terminal = conversation::terminal_response_mut(&mut event)
+                    .map(|response| response.clone());
                 if send_event(socket, &event).await == FrameOutcome::Disconnected {
                     return FrameOutcome::Disconnected;
                 }
@@ -261,14 +303,6 @@ async fn handle_text_frame(
                 return FrameOutcome::Stop;
             }
         }
-    }
-}
-
-fn terminal_response(event: &StreamingEvent) -> Option<ResponseResource> {
-    match event {
-        StreamingEvent::ResponseCompleted { response, .. }
-        | StreamingEvent::ResponseIncomplete { response, .. } => Some((**response).clone()),
-        _ => None,
     }
 }
 
@@ -333,26 +367,6 @@ fn status_for_code(code: &str) -> u16 {
         "timeout" => 504,
         _ => 500,
     }
-}
-
-/// Whether every tool result refers to a call present in the conversation.
-///
-/// A provider may accept an orphan result, but the turn is still invalid: the
-/// model asked for nothing this result could answer. Failing here makes the
-/// spec's eviction behaviour deterministic across providers.
-fn tool_outputs_resolve(items: &[Item]) -> bool {
-    let calls: HashSet<&str> = items
-        .iter()
-        .filter_map(|item| match item {
-            Item::ToolCall(call) => Some(call.call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-
-    items.iter().all(|item| match item {
-        Item::ToolOutput(output) => calls.contains(output.call_id.as_str()),
-        _ => true,
-    })
 }
 
 fn evict(cache: &mut TurnCache, referenced: &Option<String>) {
@@ -620,8 +634,8 @@ mod tests {
             parts: Vec::new(),
         });
 
-        assert!(tool_outputs_resolve(&[call.clone(), output]));
-        assert!(!tool_outputs_resolve(&[call, orphan]));
+        assert!(conversation::tool_outputs_resolve(&[call.clone(), output]));
+        assert!(!conversation::tool_outputs_resolve(&[call, orphan]));
     }
 
     #[test]

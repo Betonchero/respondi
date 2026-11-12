@@ -26,6 +26,9 @@ pub struct Config {
     /// Optional model catalog exposed at `GET /v1/models`.
     #[serde(default)]
     pub catalog: CatalogConfig,
+    /// Optional persistence for `previous_response_id` continuation.
+    #[serde(default)]
+    pub store: StoreConfig,
 }
 
 /// HTTP server settings.
@@ -280,6 +283,88 @@ impl Default for ModelsDevConfig {
     }
 }
 
+/// Persistence for turns referenced by `previous_response_id`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StoreConfig {
+    /// `off` or `redb`.
+    #[serde(default = "default_store_backend")]
+    pub backend: String,
+    /// The database file.
+    #[serde(default = "default_store_path")]
+    pub path: String,
+    /// How long a turn stays resolvable. `0s` means no expiry.
+    #[serde(default = "default_store_retention", with = "humantime_serde")]
+    pub retention: Duration,
+    /// The total on-disk budget for stored turns.
+    #[serde(default = "default_store_max_bytes")]
+    pub max_bytes: u64,
+}
+
+impl Default for StoreConfig {
+    fn default() -> Self {
+        Self {
+            backend: default_store_backend(),
+            path: default_store_path(),
+            retention: default_store_retention(),
+            max_bytes: default_store_max_bytes(),
+        }
+    }
+}
+
+impl StoreConfig {
+    /// Whether a store backend is configured.
+    pub fn enabled(&self) -> bool {
+        self.backend == "redb"
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.backend != "off" && self.backend != "redb" {
+            return Err(ConfigError::Invalid {
+                field: "store.backend".to_owned(),
+                message: format!(
+                    "unsupported backend {:?}; expected \"off\" or \"redb\"",
+                    self.backend
+                ),
+            });
+        }
+        if self.enabled() && self.path.trim().is_empty() {
+            return Err(ConfigError::Invalid {
+                field: "store.path".to_owned(),
+                message: "a path is required when the store backend is redb".to_owned(),
+            });
+        }
+        if !self.retention.is_zero() && self.retention.as_secs() == 0 {
+            return Err(ConfigError::Invalid {
+                field: "store.retention".to_owned(),
+                message: "retention must be zero or at least one second".to_owned(),
+            });
+        }
+        if self.enabled() && self.max_bytes == 0 {
+            return Err(ConfigError::Invalid {
+                field: "store.max_bytes".to_owned(),
+                message: "max_bytes must be greater than zero".to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn default_store_backend() -> String {
+    "off".to_owned()
+}
+
+fn default_store_path() -> String {
+    "respondi.db".to_owned()
+}
+
+fn default_store_retention() -> Duration {
+    Duration::from_secs(7 * 24 * 60 * 60)
+}
+
+fn default_store_max_bytes() -> u64 {
+    256 * 1024 * 1024
+}
+
 /// Logging settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Logging {
@@ -347,7 +432,9 @@ pub enum ConfigError {
 ///
 /// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_SCRIPTS_DIR` overrides
 /// `upstream.scripts_dir`; `RESPONDI_CATALOG_CACHE_DIR` overrides
-/// `catalog.cache_dir`; `RUST_LOG` overrides `logging.level`. Secrets written
+/// `catalog.cache_dir`; `RESPONDI_STORE_BACKEND`, `RESPONDI_STORE_PATH`,
+/// `RESPONDI_STORE_RETENTION`, and `RESPONDI_STORE_MAX_BYTES` override the
+/// `[store]` block; `RUST_LOG` overrides `logging.level`. Secrets written
 /// as `env:NAME` are read from the environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
@@ -384,7 +471,38 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     {
         config.logging.level = level;
     }
+    if let Ok(backend) = std::env::var("RESPONDI_STORE_BACKEND")
+        && !backend.is_empty()
+    {
+        config.store.backend = backend;
+    }
+    if let Ok(path) = std::env::var("RESPONDI_STORE_PATH")
+        && !path.is_empty()
+    {
+        config.store.path = path;
+    }
+    if let Ok(retention) = std::env::var("RESPONDI_STORE_RETENTION")
+        && !retention.is_empty()
+    {
+        config.store.retention =
+            humantime::parse_duration(&retention).map_err(|error| ConfigError::Invalid {
+                field: "store.retention".to_owned(),
+                message: error.to_string(),
+            })?;
+    }
+    if let Ok(max_bytes) = std::env::var("RESPONDI_STORE_MAX_BYTES")
+        && !max_bytes.is_empty()
+    {
+        config.store.max_bytes =
+            max_bytes
+                .parse::<u64>()
+                .map_err(|error| ConfigError::Invalid {
+                    field: "store.max_bytes".to_owned(),
+                    message: error.to_string(),
+                })?;
+    }
 
+    config.store.validate()?;
     config.resolve_secrets()?;
 
     Ok(config)
@@ -428,6 +546,60 @@ mod tests {
         assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Auto);
         assert_eq!(config.logging.level, "info");
         assert_eq!(config.logging.format, "text");
+        assert_eq!(config.store.backend, "off");
+        assert_eq!(
+            config.store.retention,
+            Duration::from_secs(7 * 24 * 60 * 60)
+        );
+        assert_eq!(config.store.max_bytes, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn store_retention_uses_duration_strings() {
+        let config: Config = toml::from_str(
+            r#"
+            [store]
+            backend = "redb"
+            path = "/data/respondi.db"
+            retention = "1h 30m"
+            max_bytes = 1048576
+            "#,
+        )
+        .expect("config");
+        assert_eq!(config.store.backend, "redb");
+        assert_eq!(config.store.retention, Duration::from_secs(5400));
+        assert_eq!(config.store.max_bytes, 1_048_576);
+    }
+
+    #[test]
+    fn store_rejects_sub_second_retention() {
+        let config: Config = toml::from_str(
+            r#"
+            [store]
+            backend = "redb"
+            retention = "500ms"
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.store.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "store.retention"
+        ));
+    }
+
+    #[test]
+    fn store_rejects_unknown_backends() {
+        let config: Config = toml::from_str(
+            r#"
+            [store]
+            backend = "sqlite"
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.store.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "store.backend"
+        ));
     }
 
     #[test]

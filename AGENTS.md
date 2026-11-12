@@ -10,6 +10,7 @@ the working contract for changes in this repository.
 ```
 protocol  <- core <- server
 ir        <- core <- upstream-*
+ir        <- store <- server
 ```
 
 - `crates/protocol` — OpenResponses wire types, validation, `ResponseBuilder`,
@@ -18,11 +19,14 @@ ir        <- core <- upstream-*
   types from a provider, no HTTP.
 - `crates/core` — `Upstream` trait, assembly state machine, error mapping,
   catalog, request transforms. No concrete provider.
+- `crates/store` — optional `previous_response_id` persistence behind the
+  `Store` trait. The `redb` backend is the only implementation; no SQL, no
+  provider knowledge.
 - `crates/upstream-openai-chat` and `crates/upstream-gemini-interactions` —
   encode/decode one provider dialect. They may depend on `respondi-ir` and
   `respondi-core`, never on `respondi-server` or `respondi-protocol`.
 - `crates/server` — axum routes, config, auth, metrics, startup. The only crate
-  that wires providers together.
+  that wires providers and the store together.
 - `crates/mock-upstream` — test/CI upstream.
 
 Adding a provider means a new `upstream-*` crate plus a config entry. Do not
@@ -44,12 +48,16 @@ widen the front door or teach the server about a vendor.
 - Preserve unknown request fields through `#[serde(flatten)] extra` where the
   type already does so.
 - Deferred features keep explicit, documented errors:
-  - `previous_response_id` → `previous_response_not_found` over HTTP; resolved
-    from connection-local state on WebSocket
   - `/v1/responses/compact` → `not_implemented`
   - `input_file`, `allowed_tools`, `background` → `invalid_request`
-  - `store` is accepted for schema compatibility but is not persisted beyond a
-    WebSocket connection.
+- Response persistence is opt-in. Only an explicit `store: true` writes a turn;
+  omitted or `store: false` never does. `store: true` without a configured
+  `store.backend` is `invalid_request`. A stored turn is the resolved input and
+  output items only: never instructions, tools, sampling parameters, metadata,
+  or `prompt_cache_key`. `response.store` reflects whether the write succeeded.
+- `previous_response_id` resolves from the connection-local WebSocket cache
+  first, then the configured store. A missing, expired, or never-stored id is
+  `previous_response_not_found`.
 
 ## WebSocket transport
 
@@ -67,8 +75,8 @@ widen the front door or teach the server about a vendor.
   `[DONE]`.
 - Turns are sequential: at most one in-flight response per connection. A
   connection keeps its most recent turns locally so `store: false` chains can
-  continue; that state is discarded on disconnect, and a missing id is
-  `previous_response_not_found`.
+  continue; the configured store hydrates `store: true` turns after a
+  disconnect. A missing id is `previous_response_not_found`.
 - A failed turn is exactly one `error` envelope with `status` and
   `error.code`. Do not send the SSE pair (`error` event plus `response.failed`):
   the compliance client ends the turn at the first failure message and would

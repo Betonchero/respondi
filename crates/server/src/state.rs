@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use respondi_core::Upstream as UpstreamTrait;
+use respondi_store::{RedbStore, Store};
 use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -21,6 +22,7 @@ pub struct AppState {
     websocket_connection_limit: Duration,
     concurrency: Arc<Semaphore>,
     metrics: Arc<Metrics>,
+    store: Option<Arc<dyn Store>>,
 }
 
 impl AppState {
@@ -36,6 +38,7 @@ impl AppState {
             ),
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
             metrics: Arc::new(Metrics::default()),
+            store: build_store(config)?,
         })
     }
 
@@ -49,7 +52,14 @@ impl AppState {
             websocket_connection_limit: Duration::from_secs(3600),
             concurrency: Arc::new(Semaphore::new(64)),
             metrics: Arc::new(Metrics::default()),
+            store: None,
         }
+    }
+
+    /// Attach a response store, for tests.
+    pub fn with_store(mut self, store: Arc<dyn Store>) -> Self {
+        self.store = Some(store);
+        self
     }
 
     /// Replace the concurrency limit, for tests.
@@ -98,6 +108,27 @@ impl AppState {
     pub fn metrics(&self) -> &Arc<Metrics> {
         &self.metrics
     }
+
+    /// The configured response store, when persistence is enabled.
+    pub fn store(&self) -> Option<&Arc<dyn Store>> {
+        self.store.as_ref()
+    }
+}
+
+fn build_store(config: &Config) -> Result<Option<Arc<dyn Store>>, ConfigError> {
+    if !config.store.enabled() {
+        return Ok(None);
+    }
+    let store = RedbStore::open(
+        &config.store.path,
+        config.store.retention,
+        config.store.max_bytes,
+    )
+    .map_err(|error| ConfigError::Invalid {
+        field: "store".to_owned(),
+        message: error.to_string(),
+    })?;
+    Ok(Some(Arc::new(store)))
 }
 
 fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError> {

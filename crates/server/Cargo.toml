@@ -20,9 +20,12 @@ path = "src/main.rs"
 axum.workspace = true
 futures-util.workspace = true
 glob.workspace = true
+humantime.workspace = true
+humantime-serde.workspace = true
 respondi-core = { path = "../core" }
 respondi-ir = { path = "../ir" }
 respondi-protocol = { path = "../protocol" }
+respondi-store = { path = "../store" }
 respondi-upstream-openai-chat = { path = "../upstream-openai-chat" }
 respondi-upstream-gemini-interactions = { path = "../upstream-gemini-interactions" }
 respondi-upstream-anthropic-messages = { path = "../upstream-anthropic-messages" }
@@ -37,6 +40,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+tempfile = "3"
 tokio-tungstenite = "0.29"
 tower = { workspace = true, features = ["util"] }
 wiremock.workspace = true

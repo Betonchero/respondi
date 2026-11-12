@@ -12,10 +12,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::StreamExt;
 use respondi_core::{Catalog, assemble, convert, ids};
-use respondi_protocol::{CreateResponseBody, ResponseResource, encode_event};
+use respondi_protocol::{CreateResponseBody, ResponseResource, StreamingEvent, encode_event};
 use serde_json::{Value, json};
 use tracing::Instrument;
 
+use crate::conversation;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -72,11 +73,32 @@ async fn create_response(
     let request: CreateResponseBody = serde_json::from_slice(&bytes)?;
     request.validate()?;
 
-    if request.previous_response_id.is_some() {
-        return Err(ApiError::previous_response_not_found(
-            request.previous_response_id.as_deref(),
+    let should_store = request.store == Some(true);
+    if should_store && state.store().is_none() {
+        return Err(ApiError::invalid(
+            Some("store"),
+            "the gateway is not configured to store responses",
         ));
     }
+
+    let parent_id = request.previous_response_id.clone();
+    let history = match parent_id.as_deref() {
+        Some(id) => {
+            let Some(store) = state.store() else {
+                return Err(ApiError::previous_response_not_found(Some(id)));
+            };
+            match store.get(id).await {
+                Ok(Some(turn)) => conversation::history(turn),
+                Ok(None) => return Err(ApiError::previous_response_not_found(Some(id))),
+                Err(error) => {
+                    tracing::warn!(error = %error, previous_response_id = %id, "failed to load response turn");
+                    return Err(ApiError::internal(error.to_string()));
+                }
+            }
+        }
+        None => Vec::new(),
+    };
+
     if request.model.is_none() && state.upstream().default_model().is_empty() {
         return Err(ApiError::invalid(
             Some("model"),
@@ -84,7 +106,14 @@ async fn create_response(
         ));
     }
 
-    let ir_request = convert::request_from_protocol(&request);
+    let ir_request = convert::continuation_request(&request, history);
+    if parent_id.is_some() && !conversation::tool_outputs_resolve(&ir_request.input) {
+        return Err(ApiError::invalid(
+            Some("input"),
+            "function_call_output does not match a function_call in the conversation history",
+        ));
+    }
+    let resolved_input = ir_request.input.clone();
     let permit = state
         .try_acquire()
         .ok_or_else(ApiError::too_many_requests)?;
@@ -105,6 +134,8 @@ async fn create_response(
             .clone()
             .unwrap_or_else(|| state.upstream().default_model().to_owned());
         let pricing = state.catalog().pricing(&model);
+        let store = state.store().cloned();
+        let parent_id = parent_id.clone();
         let frames = assemble::assemble(
             events,
             id,
@@ -114,6 +145,24 @@ async fn create_response(
             pricing,
             state.upstream().reasoning_format(),
         )
+        .then(move |mut event| {
+            let store = store.clone();
+            let input = resolved_input.clone();
+            let parent_id = parent_id.clone();
+            async move {
+                if let Some(response) = conversation::terminal_response_mut(&mut event) {
+                    response.store = if should_store {
+                        let turn = conversation::turn(response, input, parent_id);
+                        conversation::persist(store.as_ref(), turn).await
+                    } else {
+                        false
+                    };
+                } else if let StreamingEvent::ResponseFailed { response, .. } = &mut event {
+                    response.store = false;
+                }
+                event
+            }
+        })
         .map(move |event| {
             let _permit = &permit;
             encode_event(&event).map_err(std::io::Error::other)
@@ -144,8 +193,13 @@ async fn create_response(
             .as_deref()
             .and_then(|model| state.catalog().pricing(model))
     });
-    let resource =
+    let mut resource =
         convert::response_to_protocol(&response, &request, id, created_at, pricing.as_ref());
+
+    if should_store {
+        let turn = conversation::turn(&resource, resolved_input, parent_id);
+        resource.store = conversation::persist(state.store(), turn).await;
+    }
 
     Ok(Json::<ResponseResource>(resource).into_response())
 }

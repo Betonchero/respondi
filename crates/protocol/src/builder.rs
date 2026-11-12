@@ -54,7 +54,7 @@ impl ResponseBuilder {
                 usage: None,
                 max_output_tokens: None,
                 max_tool_calls: None,
-                store: true,
+                store: false,
                 background: false,
                 service_tier: ServiceTier::default().as_str().to_owned(),
                 metadata: Value::Object(Map::new()),
@@ -95,7 +95,7 @@ impl ResponseBuilder {
         builder.response.reasoning = Some(convert_reasoning(request.reasoning.clone()));
         builder.response.max_output_tokens = request.max_output_tokens;
         builder.response.max_tool_calls = request.max_tool_calls;
-        builder.response.store = request.store.unwrap_or(true);
+        builder.response.store = request.store.unwrap_or(false);
         builder.response.background = request.background.unwrap_or(false);
         builder.response.service_tier =
             request.service_tier.unwrap_or_default().as_str().to_owned();

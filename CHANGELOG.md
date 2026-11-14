@@ -4,6 +4,55 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- OpenAI Responses API adapter (`kind = "openai-responses"`). It calls
+  `POST {base_url}/responses`, maps the neutral request to flat Responses
+  fields (input items, instructions, function tools, tool choice, sampling,
+  `text.format`, reasoning, metadata, and `include`), and decodes both JSON
+  responses and SSE events into the IR. The adapter is stateless: it always
+  sends `store: false` and relies on the gateway to resolve
+  `previous_response_id` locally. Reasoning items preserve the upstream
+  dialect in `format` and the minting model in the gateway `model` extension;
+  raw traces replay to any model, while `encrypted_content` replays only to the
+  same dialect and model. A blob-only item (GPT returns no content or summary)
+  replays as-is, and OpenRouter's `signature` is accepted as an alias.
+- `POST /v1/responses` on the deterministic mock upstream, covering JSON and
+  streaming Responses events.
+- Opt-in OpenRouter smoke test for the Responses adapter: set
+  `OPENROUTER_API_KEY` and run
+  `cargo test -p respondi-upstream-openai-responses --test upstream -- --ignored openrouter_smoke`.
+
+### Changed
+
+- Reasoning provenance is `format` plus a gateway `model` extension, and the
+  `format` names the upstream dialect rather than the adapter. Raw
+  `reasoning_text` replays to any model; `encrypted_content` replays only when
+  `format` is a known dialect and `model` is the target model. `format:
+  "unknown"` is raw-only. This lets a blob survive behind an aggregator without
+  leaking to a sibling model. The OpenAI Responses adapter no longer stamps
+  `openai-responses-v1`; it preserves what the provider reports and infers a
+  dialect only when a blob is the sole representation. A placeholder blob next
+  to a raw trace (DeepSeek's `<response_id>-0`) is dropped. Streaming reports
+  the dialect on a new `Event::ReasoningFormat` because it often arrives only on
+  `output_item.done`.
+- The neutral request carries `top_logprobs` so an adapter can reject a
+  parameter it cannot represent. The OpenAI Responses adapter returns
+  `400 invalid_request` for a non-zero value and for
+  `include: ["message.output_text.logprobs"]`. Other adapters continue to
+  ignore it.
+- `text.verbosity` and the `reasoning.summary` request style are accepted but
+  not forwarded by the Responses adapter. `service_tier` and `truncation` are
+  documented losses because the IR does not carry them.
+
+### Known limitations
+
+- The OpenAI Responses adapter rejects `background`, `allowed_tools`, item
+  references, video input, and file URLs. It accepts file data instead.
+- Full logprobs support is not implemented.
+
 ## [0.1.0] - 2026-11-12
 
 ### Added

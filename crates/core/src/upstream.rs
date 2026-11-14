@@ -19,11 +19,12 @@ pub trait Upstream: Send + Sync {
         ""
     }
 
-    /// The reasoning `format` this upstream stamps on encrypted reasoning.
+    /// The default reasoning `format` this upstream stamps on encrypted
+    /// reasoning.
     ///
-    /// Adapters that expose an opaque reasoning token return their dialect
-    /// name, so a stored trajectory can prove the token came from them before
-    /// replaying it. Raw-trace adapters return `None`.
+    /// A fallback for adapters whose dialect is fixed. An adapter that learns
+    /// the dialect per item (one host can serve several vendors) returns `None`
+    /// and reports it with `Event::ReasoningFormat` instead.
     fn reasoning_format(&self) -> Option<&'static str> {
         None
     }

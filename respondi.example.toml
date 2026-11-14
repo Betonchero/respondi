@@ -23,6 +23,7 @@ websocket_connection_limit_secs = 3600
 
 [upstream]
 # `openai-chat` (OpenAI-compatible Chat Completions),
+# `openai-responses` (OpenAI Responses API),
 # `gemini-interactions` (Gemini Interactions API), or `anthropic-messages`
 # (Anthropic Messages API).
 kind = "openai-chat"
@@ -34,6 +35,16 @@ default_model = "gpt-4o-mini"
 # base_url = "https://generativelanguage.googleapis.com/v1beta"
 # api_key = "env:GEMINI_API_KEY"
 # default_model = "gemini-3.5-flash-lite"
+# For the OpenAI Responses API:
+# kind = "openai-responses"
+# base_url = "https://api.openai.com/v1"
+# api_key = "env:OPENAI_API_KEY"
+# default_model = "gpt-4o-mini"
+# For OpenRouter's Responses endpoint:
+# kind = "openai-responses"
+# base_url = "https://openrouter.ai/api/v1"
+# api_key = "env:OPENROUTER_API_KEY"
+# default_model = "openai/gpt-4o-mini"
 # For Anthropic:
 # kind = "anthropic-messages"
 # base_url = "https://api.anthropic.com/v1"

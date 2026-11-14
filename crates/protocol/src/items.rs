@@ -89,10 +89,18 @@ pub struct ReasoningItemParam {
     /// The upstream dialect that produced the encrypted content.
     ///
     /// A gateway extension matching OpenRouter's Responses shape. An adapter
-    /// replays `encrypted_content` only when this names its own dialect, so a
-    /// blob can never reach the provider that did not mint it.
+    /// replays `encrypted_content` only when this names a known dialect and
+    /// `model` names the model that minted it, so a blob can never reach the
+    /// provider or model that did not mint it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// The model that produced the reasoning.
+    ///
+    /// A gateway extension alongside `format`. Encrypted content is replayed
+    /// only to the exact model that minted it; raw traces are replayed
+    /// regardless.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// An alias for `encrypted_content` used by OpenRouter's Responses API.
     ///
     /// Accepted on input so a captured trajectory replays unchanged. The
@@ -361,7 +369,10 @@ impl ItemParam {
                     ));
                 }
             }
-            Self::Reasoning(item) => validate_reasoning_format(item.format.as_deref())?,
+            Self::Reasoning(item) => {
+                validate_reasoning_format(item.format.as_deref())?;
+                validate_reasoning_model(item.model.as_deref())?;
+            }
             Self::UserMessage(_)
             | Self::SystemMessage(_)
             | Self::DeveloperMessage(_)
@@ -380,6 +391,19 @@ fn validate_reasoning_format(format: Option<&str>) -> Result<(), ProtocolError> 
         return Err(ProtocolError::invalid(
             Some("input.format"),
             "reasoning format must be between 1 and 64 characters",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_reasoning_model(model: Option<&str>) -> Result<(), ProtocolError> {
+    let Some(model) = model else {
+        return Ok(());
+    };
+    if model.is_empty() || model.len() > 256 {
+        return Err(ProtocolError::invalid(
+            Some("input.model"),
+            "reasoning model must be between 1 and 256 characters",
         ));
     }
     Ok(())
@@ -461,6 +485,9 @@ pub enum ItemField {
         /// The upstream dialect that produced the encrypted content.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<String>,
+        /// The model that produced the reasoning.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// A compaction item.
     Compaction {

@@ -30,8 +30,8 @@ pub struct Assembler {
     pricing: Option<Pricing>,
     finish: Option<Finish>,
     terminal: bool,
-    /// The dialect of the upstream producing this stream, stamped onto any
-    /// reasoning item so a stored trajectory can prove its provenance.
+    /// The static dialect of the upstream producing this stream, if it has
+    /// one. Used as a fallback; a per-item `Event::ReasoningFormat` wins.
     reasoning_format: Option<&'static str>,
 }
 
@@ -43,6 +43,9 @@ struct ReasoningState {
     summary: String,
     summary_started: bool,
     signature: Option<String>,
+    /// The dialect the upstream reported for this item, if any; the adapter's
+    /// static format is only a fallback.
+    format: Option<String>,
 }
 
 struct MessageState {
@@ -116,6 +119,8 @@ impl Assembler {
 
         match event {
             Event::Start => Vec::new(),
+            Event::ReasoningStart { id } => self.on_reasoning_start(id),
+            Event::ReasoningFormat(format) => self.on_reasoning_format(format),
             Event::ReasoningDelta(text) => self.on_reasoning_delta(text),
             Event::ReasoningSummaryDelta(text) => self.on_reasoning_summary_delta(text),
             Event::ReasoningSignature(signature) => self.on_reasoning_signature(signature),
@@ -157,12 +162,28 @@ impl Assembler {
         )
     }
 
+    fn on_reasoning_start(&mut self, id: Option<String>) -> Vec<StreamingEvent> {
+        self.ensure_reasoning_item(id)
+    }
+
+    fn on_reasoning_format(&mut self, format: String) -> Vec<StreamingEvent> {
+        if format.is_empty() {
+            return Vec::new();
+        }
+
+        let events = self.ensure_reasoning_item(None);
+        if let Some(state) = self.reasoning.as_mut() {
+            state.format = Some(format);
+        }
+        events
+    }
+
     fn on_reasoning_delta(&mut self, text: String) -> Vec<StreamingEvent> {
         if text.is_empty() {
             return Vec::new();
         }
 
-        let mut events = self.ensure_reasoning_item();
+        let mut events = self.ensure_reasoning_item(None);
         if !self
             .reasoning
             .as_ref()
@@ -207,7 +228,7 @@ impl Assembler {
             return Vec::new();
         }
 
-        let mut events = self.ensure_reasoning_item();
+        let mut events = self.ensure_reasoning_item(None);
         if !self
             .reasoning
             .as_ref()
@@ -252,26 +273,30 @@ impl Assembler {
             return Vec::new();
         }
 
-        let events = self.ensure_reasoning_item();
+        let events = self.ensure_reasoning_item(None);
         if let Some(state) = self.reasoning.as_mut() {
             state.signature = Some(signature);
         }
         events
     }
 
-    fn ensure_reasoning_item(&mut self) -> Vec<StreamingEvent> {
+    fn ensure_reasoning_item(&mut self, id: Option<String>) -> Vec<StreamingEvent> {
         if self.reasoning.is_some() {
             return Vec::new();
         }
 
         let output_index = self.next_output_index();
-        let item_id = ids::reasoning_id();
+        let item_id = id
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(ids::reasoning_id);
+        let format = self.reasoning_format.map(str::to_owned);
         let item = ItemField::Reasoning {
             id: item_id.clone(),
             content: None,
             summary: Vec::new(),
             encrypted_content: None,
-            format: self.reasoning_format.map(str::to_owned),
+            format: format.clone(),
+            model: Some(self.model.clone()),
         };
         self.items.push(item.clone());
         self.reasoning = Some(ReasoningState {
@@ -282,6 +307,7 @@ impl Assembler {
             summary: String::new(),
             summary_started: false,
             signature: None,
+            format,
         });
 
         vec![self.emit(StreamingEvent::OutputItemAdded {
@@ -572,7 +598,8 @@ impl Assembler {
                 .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
             summary,
             encrypted_content: state.signature,
-            format: self.reasoning_format.map(str::to_owned),
+            format: state.format,
+            model: Some(self.model.clone()),
         };
         self.items[state.output_index as usize] = item.clone();
         events.push(self.emit(StreamingEvent::OutputItemDone {
@@ -672,7 +699,8 @@ impl Assembler {
                     .then(|| vec![ContentPart::ReasoningText { text: state.text }]),
                 summary,
                 encrypted_content: state.signature,
-                format: self.reasoning_format.map(str::to_owned),
+                format: state.format,
+                model: Some(self.model.clone()),
             };
             self.items[state.output_index as usize] = item;
         }

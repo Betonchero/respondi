@@ -27,6 +27,7 @@ respondi-ir = { path = "../ir" }
 respondi-protocol = { path = "../protocol" }
 respondi-store = { path = "../store" }
 respondi-upstream-openai-chat = { path = "../upstream-openai-chat" }
+respondi-upstream-openai-responses = { path = "../upstream-openai-responses" }
 respondi-upstream-gemini-interactions = { path = "../upstream-gemini-interactions" }
 respondi-upstream-anthropic-messages = { path = "../upstream-anthropic-messages" }
 reqwest.workspace = true

@@ -223,6 +223,7 @@ fn reasoning_format_round_trips_and_signature_is_an_input_alias() {
         "summary": [],
         "encrypted_content": "blob",
         "format": "google-gemini-v1",
+        "model": "gemini-test",
     }))
     .expect("reasoning item");
 
@@ -230,9 +231,11 @@ fn reasoning_format_round_trips_and_signature_is_an_input_alias() {
         panic!("expected a reasoning item")
     };
     assert_eq!(reasoning.format.as_deref(), Some("google-gemini-v1"));
+    assert_eq!(reasoning.model.as_deref(), Some("gemini-test"));
 
     let serialized = serde_json::to_value(&item).expect("serialize");
     assert_eq!(serialized["format"], "google-gemini-v1");
+    assert_eq!(serialized["model"], "gemini-test");
 
     // OpenRouter's Responses API spells the opaque blob `signature`. It is
     // accepted on input so a captured trajectory replays unchanged, and is
@@ -262,6 +265,18 @@ fn rejects_an_empty_reasoning_format() {
     .expect("parses");
     let error = item.validate().expect_err("empty format is invalid");
     assert_eq!(error.param(), Some("input.format"));
+}
+
+#[test]
+fn rejects_an_empty_reasoning_model() {
+    let item: ItemParam = serde_json::from_value(json!({
+        "type": "reasoning",
+        "summary": [],
+        "model": "",
+    }))
+    .expect("parses");
+    let error = item.validate().expect_err("empty model is invalid");
+    assert_eq!(error.param(), Some("input.model"));
 }
 
 #[test]

@@ -31,6 +31,7 @@ fn base_request() -> Request {
         frequency_penalty: None,
         max_output_tokens: None,
         max_tool_calls: None,
+        top_logprobs: None,
         text_format: None,
         reasoning_effort: None,
         stream: false,
@@ -63,6 +64,7 @@ fn encodes_a_full_interaction_request() {
                 summary: vec!["thinking".to_owned()],
                 encrypted_content: Some("sig_1".to_owned()),
                 format: Some(respondi_upstream_gemini_interactions::REASONING_FORMAT.to_owned()),
+                model: None,
             }),
             Item::ToolCall(ToolCall {
                 id: None,

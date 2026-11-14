@@ -607,3 +607,192 @@ async fn continuation_does_not_carry_instructions_or_tools() {
     assert!(!encoded.contains("first instructions"));
     assert!(!encoded.contains("get_weather"));
 }
+
+#[tokio::test]
+async fn round_trips_openai_responses_reasoning() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "resp_1",
+            "model": "gpt-test",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{"type": "summary_text", "text": "plan"}],
+                    "encrypted_content": "sig_1"
+                },
+                {
+                    "type": "message",
+                    "id": "msg_1",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "answer", "annotations": []}]
+                }
+            ],
+            "usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8}
+        })))
+        .mount(&server)
+        .await;
+
+    let (status, body) = post(
+        app(state_for(server.uri(), "openai-responses")),
+        json!({"model": "gpt-test", "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["output"][0]["type"], "reasoning");
+    assert_eq!(body["output"][0]["format"], "openai-responses-v1");
+    assert_eq!(body["output"][0]["encrypted_content"], "sig_1");
+    assert_eq!(body["output"][1]["content"][0]["text"], "answer");
+
+    let (status, _) = post(
+        app(state_for(server.uri(), "openai-responses")),
+        json!({"model": "gpt-test", "input": body["output"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let requests = server.received_requests().await.expect("upstream requests");
+    let replayed: Value = serde_json::from_slice(&requests[1].body).expect("upstream body");
+    assert_eq!(replayed["store"], false);
+    assert!(replayed.get("previous_response_id").is_none());
+    let input = replayed["input"].as_array().expect("input");
+    let reasoning = input
+        .iter()
+        .find(|item| item["type"] == "reasoning")
+        .expect("replayed reasoning");
+    assert_eq!(reasoning["id"], "rs_1");
+    // The summary is a display view, never replayed; the blob is, because the
+    // dialect and model match.
+    assert!(reasoning.get("summary").is_none());
+    assert_eq!(reasoning["encrypted_content"], "sig_1");
+}
+
+#[tokio::test]
+async fn streams_openai_responses_events() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "event: response.output_item.added\n",
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"msg_1\",\"content_index\":0,\"delta\":\"Hello\"}\n\n",
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"msg_1\",\"content_index\":0,\"delta\":\" there\"}\n\n",
+        "event: response.completed\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-test\",\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"total_tokens\":5}}}\n\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/responses")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "gpt-test", "input": "hello", "stream": true}).to_string(),
+        ))
+        .expect("request");
+
+    let response = app(state_for(server.uri(), "openai-responses"))
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    for event in [
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.output_item.done",
+        "response.completed",
+    ] {
+        assert!(
+            text.contains(&format!("event: {event}\n")),
+            "missing {event} in {text}"
+        );
+    }
+    assert!(text.contains("\"text\":\"Hello there\""));
+}
+
+#[tokio::test]
+async fn streams_openai_responses_reasoning_with_its_upstream_id() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "event: response.output_item.added\n",
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[]}}\n\n",
+        "event: response.reasoning_summary_text.delta\n",
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"item_id\":\"rs_1\",\"summary_index\":0,\"delta\":\"plan\"}\n\n",
+        "event: response.output_item.done\n",
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\",\"format\":\"bedrock-openai-responses-v1\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"plan\"}],\"encrypted_content\":\"sig_1\"}}\n\n",
+        "event: response.output_item.added\n",
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"item_id\":\"msg_1\",\"content_index\":0,\"delta\":\"answer\"}\n\n",
+        "event: response.completed\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-test\",\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"total_tokens\":5}}}\n\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/responses")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "gpt-test", "input": "hello", "stream": true}).to_string(),
+        ))
+        .expect("request");
+
+    let response = app(state_for(server.uri(), "openai-responses"))
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+
+    // OpenAI binds encrypted reasoning to the id it minted, so the gateway
+    // must not replace it with a generated one in the streamed output.
+    assert!(
+        text.contains("\"type\":\"reasoning\",\"id\":\"rs_1\""),
+        "reasoning id was not preserved in {text}"
+    );
+    assert!(text.contains("\"encrypted_content\":\"sig_1\""));
+    // The dialect arrives only on `output_item.done`, and the item carries the
+    // model that minted it so a later replay can gate on both.
+    assert!(
+        text.contains("\"format\":\"bedrock-openai-responses-v1\""),
+        "reasoning format was not preserved in {text}"
+    );
+    assert!(
+        text.contains("\"model\":\"gpt-test\""),
+        "reasoning model provenance was not stamped in {text}"
+    );
+}

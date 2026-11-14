@@ -31,6 +31,7 @@ fn base_request() -> Request {
         frequency_penalty: None,
         max_output_tokens: None,
         max_tool_calls: None,
+        top_logprobs: None,
         text_format: None,
         reasoning_effort: None,
         stream: false,
@@ -230,6 +231,7 @@ fn replays_reasoning_content_before_a_tool_call() {
                 summary: Vec::new(),
                 encrypted_content: None,
                 format: None,
+                model: None,
             }),
             Item::ToolCall(ToolCall {
                 id: None,

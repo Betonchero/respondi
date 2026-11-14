@@ -36,6 +36,21 @@ pub enum Event {
         /// The complete arguments string.
         arguments: String,
     },
+    /// A reasoning item started.
+    ///
+    /// The optional id is the provider's item id, when it has one. An adapter
+    /// that must replay the exact item id sends it here before any reasoning
+    /// delta; otherwise the assembler mints a gateway id.
+    ReasoningStart {
+        /// The provider item id, when the upstream supplies one.
+        id: Option<String>,
+    },
+    /// The dialect that produced the current reasoning item, once known.
+    ///
+    /// Streams often reveal it only on `output_item.done`, after the item
+    /// started, so it is reported separately from
+    /// [`Event::ReasoningStart`].
+    ReasoningFormat(String),
     /// A chunk of reasoning text.
     ReasoningDelta(String),
     /// A chunk of reasoning summary text.

@@ -31,6 +31,7 @@ fn base_request() -> Request {
         frequency_penalty: None,
         max_output_tokens: None,
         max_tool_calls: None,
+        top_logprobs: None,
         text_format: None,
         reasoning_effort: None,
         stream: false,
@@ -168,6 +169,7 @@ fn encodes_tool_calls_and_results_in_order() {
                 summary: Vec::new(),
                 encrypted_content: Some("sig_1".to_owned()),
                 format: Some(respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned()),
+                model: None,
             }),
             Item::ToolCall(ToolCall {
                 id: None,
@@ -225,6 +227,7 @@ fn encodes_redacted_thinking_round_trips() {
                     json!({"type": "redacted_thinking", "data": "opaque"}).to_string(),
                 ),
                 format: Some(respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned()),
+                model: None,
             }),
             message(Role::Assistant, "hi"),
         ],

@@ -51,6 +51,7 @@ pub fn request_from_protocol(request: &CreateResponseBody) -> Request {
         frequency_penalty: request.frequency_penalty,
         max_output_tokens: request.max_output_tokens,
         max_tool_calls: request.max_tool_calls,
+        top_logprobs: request.top_logprobs,
         text_format: text_format_to_ir(request),
         reasoning_effort: request
             .reasoning
@@ -74,7 +75,19 @@ pub fn response_to_protocol(
     created_at: i64,
     pricing: Option<&Pricing>,
 ) -> ResponseResource {
-    let output = response.items.iter().map(item_to_field).collect();
+    let output = response
+        .items
+        .iter()
+        .map(|item| {
+            let mut field = item_to_field(item);
+            if let ItemField::Reasoning { model, .. } = &mut field
+                && model.is_none()
+            {
+                *model = Some(response.model.clone());
+            }
+            field
+        })
+        .collect();
     let mut built = ResponseBuilder::from_request(id, response.model.clone(), request)
         .output(output)
         .build();
@@ -171,6 +184,7 @@ fn item_field_to_ir(item: &ItemField) -> Item {
             summary,
             encrypted_content,
             format,
+            model,
         } => Item::Reasoning(Reasoning {
             id: Some(id.clone()),
             content: content
@@ -180,6 +194,7 @@ fn item_field_to_ir(item: &ItemField) -> Item {
             summary: reasoning_texts(summary),
             encrypted_content: encrypted_content.clone(),
             format: format.clone(),
+            model: model.clone(),
         }),
         ItemField::Compaction {
             id,
@@ -268,6 +283,7 @@ fn item_param_to_ir(item: &ItemParam) -> Item {
                 .clone()
                 .or_else(|| reasoning.signature.clone()),
             format: reasoning.format.clone(),
+            model: reasoning.model.clone(),
         }),
         ItemParam::Compaction(compaction) => Item::Compaction(Compaction {
             id: compaction.id.clone(),
@@ -496,6 +512,7 @@ fn item_to_field(item: &Item) -> ItemField {
                 .collect(),
             encrypted_content: reasoning.encrypted_content.clone(),
             format: reasoning.format.clone(),
+            model: reasoning.model.clone(),
         },
         Item::Compaction(compaction) => ItemField::Compaction {
             id: compaction
@@ -615,6 +632,7 @@ mod tests {
             "summary": [{"type": "summary_text", "text": "thinking"}],
             "signature": "sig_1",
             "format": "anthropic-claude-v1",
+            "model": "claude-test",
         }))
         .expect("reasoning item");
         let request = request_with(vec![item]);
@@ -626,6 +644,7 @@ mod tests {
         // OpenRouter's `signature` fills `encrypted_content`; it is one token.
         assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
         assert_eq!(reasoning.format.as_deref(), Some("anthropic-claude-v1"));
+        assert_eq!(reasoning.model.as_deref(), Some("claude-test"));
         assert_eq!(reasoning.summary, vec!["thinking"]);
         assert!(reasoning.content.is_empty());
     }
@@ -639,6 +658,7 @@ mod tests {
                 summary: vec!["thinking".to_owned()],
                 encrypted_content: Some("sig_1".to_owned()),
                 format: Some("anthropic-claude-v1".to_owned()),
+                model: Some("claude-test".to_owned()),
                 ..Default::default()
             })],
             finish: Finish::Stop,
@@ -651,6 +671,7 @@ mod tests {
         let item = &value["output"][0];
         assert_eq!(item["type"], "reasoning");
         assert_eq!(item["format"], "anthropic-claude-v1");
+        assert_eq!(item["model"], "claude-test");
         assert_eq!(item["encrypted_content"], "sig_1");
         assert!(item.get("signature").is_none());
     }
@@ -664,6 +685,7 @@ mod tests {
                 "summary": [{"type": "summary_text", "text": "thinking"}],
                 "encrypted_content": "sig_1",
                 "format": "google-gemini-v1",
+                "model": "gemini-test",
             },
             {
                 "type": "function_call",
@@ -697,6 +719,7 @@ mod tests {
         };
         assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
         assert_eq!(reasoning.format.as_deref(), Some("google-gemini-v1"));
+        assert_eq!(reasoning.model.as_deref(), Some("gemini-test"));
         assert_eq!(reasoning.summary, vec!["thinking"]);
 
         let Item::ToolCall(call) = &items[1] else {

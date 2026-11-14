@@ -92,6 +92,7 @@ pub(crate) fn decode_interaction(
                     summary,
                     encrypted_content: step.signature,
                     format: Some(crate::REASONING_FORMAT.to_owned()),
+                    model: None,
                 }));
             }
             "model_output" => {

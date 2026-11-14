@@ -5,6 +5,7 @@ members = [
     "crates/ir",
     "crates/core",
     "crates/upstream-openai-chat",
+    "crates/upstream-openai-responses",
     "crates/upstream-gemini-interactions",
     "crates/upstream-anthropic-messages",
     "crates/store",

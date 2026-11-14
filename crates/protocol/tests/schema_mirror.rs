@@ -250,6 +250,7 @@ fn builder_output_matches_the_response_schema() {
             }],
             encrypted_content: None,
             format: None,
+            model: None,
         })
         .build();
 

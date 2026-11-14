@@ -1,0 +1,178 @@
+//! The OpenAI Responses API client.
+
+use async_trait::async_trait;
+use futures_util::{StreamExt, future, stream};
+use respondi_core::{EventStream, Transforms, Upstream, UpstreamError};
+use respondi_ir::{Event, Request, Response};
+
+use crate::config::Config;
+
+/// An OpenAI Responses API upstream.
+#[derive(Debug, Clone)]
+pub struct OpenAiResponses {
+    config: Config,
+    client: reqwest::Client,
+    transforms: Transforms,
+}
+
+impl OpenAiResponses {
+    /// Build a client from configuration.
+    pub fn new(config: Config) -> Result<Self, UpstreamError> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(config.connect_timeout)
+            .timeout(config.timeout)
+            .build()
+            .map_err(|error| UpstreamError::Network(error.to_string()))?;
+        let transforms = Transforms::compile(&config.request_transforms, &config.scripts_dir)?;
+        Ok(Self {
+            config,
+            client,
+            transforms,
+        })
+    }
+
+    /// The configuration this client was built with.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    async fn send_with_retry<F>(&self, mut build: F) -> Result<reqwest::Response, UpstreamError>
+    where
+        F: FnMut() -> reqwest::RequestBuilder,
+    {
+        let attempts = self.config.retry_attempts.saturating_add(1);
+        let mut last_error = None;
+
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                let backoff = self.config.retry_backoff.saturating_mul(attempt);
+                if !backoff.is_zero() {
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+
+            match build().send().await {
+                Ok(response) => {
+                    if attempt + 1 < attempts && is_retryable_status(response.status().as_u16()) {
+                        last_error = Some(UpstreamError::Status {
+                            status: response.status().as_u16(),
+                            code: None,
+                            message: format!("upstream returned status {}", response.status()),
+                            param: None,
+                        });
+                        continue;
+                    }
+                    return Ok(response);
+                }
+                Err(error) => {
+                    let mapped = map_reqwest_error(error);
+                    if attempt + 1 < attempts && is_retryable_error(&mapped) {
+                        last_error = Some(mapped);
+                        continue;
+                    }
+                    return Err(mapped);
+                }
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| {
+            UpstreamError::Network("upstream retry attempts were exhausted".to_owned())
+        }))
+    }
+}
+
+#[async_trait]
+impl Upstream for OpenAiResponses {
+    fn default_model(&self) -> &str {
+        &self.config.default_model
+    }
+
+    async fn complete(&self, request: Request) -> Result<Response, UpstreamError> {
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| self.config.default_model.clone());
+        let payload = crate::request::encode(&request, &model)?;
+        let payload = self.transforms.apply(&model, payload)?;
+
+        let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
+        let response = self
+            .send_with_retry(|| {
+                let mut builder = self.client.post(&url).json(&payload);
+                if let Some(api_key) = &self.config.api_key {
+                    builder = builder.bearer_auth(api_key);
+                }
+                builder
+            })
+            .await?;
+
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| UpstreamError::Network(error.to_string()))?;
+
+        if !status.is_success() {
+            return Err(crate::response::decode_error(status.as_u16(), &bytes));
+        }
+
+        crate::response::decode(&bytes, &model)
+    }
+
+    async fn stream(&self, request: Request) -> Result<EventStream, UpstreamError> {
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| self.config.default_model.clone());
+        let payload = crate::request::encode(&request, &model)?;
+        let payload = self.transforms.apply(&model, payload)?;
+
+        let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
+        let response = self
+            .send_with_retry(|| {
+                let mut builder = self
+                    .client
+                    .post(&url)
+                    .header(reqwest::header::ACCEPT, "text/event-stream")
+                    .json(&payload);
+                if let Some(api_key) = &self.config.api_key {
+                    builder = builder.bearer_auth(api_key);
+                }
+                builder
+            })
+            .await?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|error| UpstreamError::Network(error.to_string()))?;
+            return Err(crate::response::decode_error(status.as_u16(), &bytes));
+        }
+
+        let data = crate::stream::data_stream(response.bytes_stream());
+        let events = crate::stream::event_stream(data);
+        let start = stream::once(future::ready(Ok::<Event, UpstreamError>(Event::Start)));
+
+        Ok(Box::pin(start.chain(events)))
+    }
+}
+
+pub(crate) fn map_reqwest_error(error: reqwest::Error) -> UpstreamError {
+    if error.is_timeout() {
+        UpstreamError::Timeout
+    } else if error.is_connect() {
+        UpstreamError::Network(format!("could not connect to upstream: {error}"))
+    } else {
+        UpstreamError::Network(error.to_string())
+    }
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500..=599)
+}
+
+fn is_retryable_error(error: &UpstreamError) -> bool {
+    matches!(error, UpstreamError::Timeout | UpstreamError::Network(_))
+}

@@ -346,6 +346,42 @@ async fn stamps_the_upstream_reasoning_format() {
 }
 
 #[tokio::test]
+async fn preserves_the_upstream_reasoning_item_id() {
+    let events = collect(vec![
+        Ok(Event::Start),
+        Ok(Event::ReasoningStart {
+            id: Some("rs_upstream".to_owned()),
+        }),
+        Ok(Event::ReasoningSummaryDelta("plan".to_owned())),
+        Ok(Event::ReasoningSignature("sig_1".to_owned())),
+        Ok(Event::ReasoningEnd),
+        Ok(Event::TextDelta("answer".to_owned())),
+        Ok(Event::Finish(Finish::Stop)),
+    ])
+    .await;
+
+    // The OpenAI Responses API binds encrypted reasoning to the item id it
+    // minted, so a streamed reasoning item must keep that id for replay.
+    let added = events
+        .iter()
+        .find_map(|event| match event {
+            StreamingEvent::OutputItemAdded { item, .. } => item.as_deref(),
+            _ => None,
+        })
+        .expect("reasoning item added event");
+    match added {
+        ItemField::Reasoning { id, .. } => assert_eq!(id, "rs_upstream"),
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+
+    let response = final_response(&events);
+    match &response.output[0] {
+        ItemField::Reasoning { id, .. } => assert_eq!(id, "rs_upstream"),
+        other => panic!("expected reasoning item, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn assembles_separate_reasoning_items_per_block() {
     let events = collect(vec![
         Ok(Event::Start),

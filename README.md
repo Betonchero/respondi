@@ -6,9 +6,10 @@
 Rust. It is designed to expose a single client contract — OpenResponses
 (`POST /v1/responses`, JSON and SSE, plus an optional WebSocket upgrade on the
 same route) — and translate requests to upstream providers such as OpenAI Chat
-Completions, the Gemini Interactions API, or the Anthropic Messages API.
-Provider-specific dialects stay behind the adapter layer, so clients never
-speak Chat Completions, Anthropic Messages, or Gemini interactions directly.
+Completions, the OpenAI Responses API, the Gemini Interactions API, or the
+Anthropic Messages API. Provider-specific dialects stay behind the adapter
+layer, so clients never speak Chat Completions, Responses, Anthropic Messages,
+or Gemini interactions directly.
 
 ## Build
 
@@ -48,9 +49,9 @@ curl http://127.0.0.1:18080/v1/responses \
   -d '{"model":"nvidia/nemotron-3.5-super-vl:free","input":"Say hello in exactly three words."}'
 ```
 
-Forwards requests to an OpenAI Chat Completions, Gemini Interactions, or
-Anthropic Messages upstream and supports both JSON responses and streaming SSE
-(`"stream": true`).
+Forwards requests to an OpenAI Chat Completions, OpenAI Responses, Gemini
+Interactions, or Anthropic Messages upstream and supports both JSON responses
+and streaming SSE (`"stream": true`).
 
 ### WebSocket transport
 
@@ -118,6 +119,30 @@ Redacted thinking is preserved as an opaque envelope. `reasoning.effort` maps di
 and `display: "summarized"`; `text.format` maps to `output_config.format`, and
 `max_tokens` is sent with a default when the request omits
 `max_output_tokens`.
+
+The OpenAI Responses adapter (`kind = "openai-responses"`) is stateless: it
+sends the full input with `store: false` and never relies on OpenAI's stored
+responses. `instructions`, flat function tools, `tool_choice`, sampling,
+`text.format`, `reasoning.effort`, metadata, `safety_identifier`, and
+`prompt_cache_key` map to the Responses fields. Reasoning items keep the
+upstream dialect verbatim in `format` (OpenRouter may say
+`bedrock-openai-responses-v1`, Anthropic `anthropic-claude-v1`, or `unknown`)
+and carry the model that minted them in the `model` gateway extension. The
+adapter replays raw traces (`reasoning_text`) to any model, and replays
+`encrypted_content` only when `format` is a known dialect and `model` is the
+target model, so a blob never reaches a sibling model behind an aggregator.
+`format: "unknown"` is raw-only. A blob-only item (as GPT returns, with
+`content: null` and no summary) still replays, and a dialect is inferred from a
+blob only when the blob is the sole representation. A placeholder blob next to a
+raw trace (DeepSeek sends `<response_id>-0`) is dropped, not replayed. Ask for
+`include: ["reasoning.encrypted_content"]` to receive the blob; OpenRouter's
+`signature` is accepted as an alias. The summary is a display view and is
+never replayed. The adapter rejects non-zero `top_logprobs` and
+`include: ["message.output_text.logprobs"]` with `invalid_request`, and it
+rejects `background`, `allowed_tools`, item references, video, and file URLs.
+`text.verbosity`, `reasoning.summary`, `service_tier`, and `truncation` are
+accepted by the front door but are not represented in the IR, so they are not
+forwarded.
 
 ## Configuration
 
@@ -206,6 +231,20 @@ Two settings are specific to this adapter:
   conversation prefix, so each turn reads the previous one from cache. Set it
   to `off` for one-shot prompts that would only pay the cache-write premium, or
   for a legacy Bedrock integration, which rejects the top-level field.
+
+For OpenAI's Responses API, switch the adapter and endpoint:
+
+```toml
+[upstream]
+kind = "openai-responses"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+default_model = "gpt-4o-mini"
+```
+
+The adapter calls `POST {base_url}/responses` with a bearer token. The same
+configuration also works with OpenRouter's Responses endpoint
+(`https://openrouter.ai/api/v1`).
 
 ### Response store
 
@@ -382,17 +421,22 @@ These are gateway extensions, not part of OpenResponses compliance.
 - Model provenance is reserved for `metadata.respondi` (a JSON object encoded as
   a string). The gateway only adds it when the client did not set the key.
 - A reasoning item may carry `format`, naming the dialect that produced its
-  `encrypted_content` (`anthropic-claude-v1`, `google-gemini-v1`). An adapter
-  replays a provider blob only when `format` matches exactly, so a stored
-  conversation can move between providers: the reasoning is dropped instead of
-  being rejected upstream. `signature` is accepted on input as an alias for
-  `encrypted_content`. The OpenAI Chat adapter is text-only and never replays
-  encrypted reasoning; it replays raw traces as `assistant.reasoning_content`,
-  the field every OpenAI-compatible reasoning provider reads (DeepSeek, vLLM,
-  NVIDIA NIM, SGLang) and OpenRouter's alias too. The Anthropic adapter resends
-  the thinking text with its signature, and the Gemini adapter needs only the
-  thought signature (its summary is optional). A vendor needing another spelling
-  can rewrite the body with a jq `request_transforms` script.
+  `encrypted_content`, and `model`, naming the model that minted it. Both are
+  gateway extensions. Raw traces (`content`) are replayed to any model. An
+  adapter replays a provider blob only when `format` names a known dialect and
+  `model` equals the target model; `format: "unknown"` is raw-only. Because the
+  blob is tied to its model, it never reaches a sibling model behind an
+  aggregator, and the raw trace still survives when the blob is dropped.
+  `signature` is accepted on input as an alias for `encrypted_content`. The
+  OpenAI Chat adapter is text-only and never replays encrypted reasoning; it
+  replays raw traces as `assistant.reasoning_content`, the field every
+  OpenAI-compatible reasoning provider reads (DeepSeek, vLLM, NVIDIA NIM,
+  SGLang) and OpenRouter's alias too. The Anthropic adapter resends the thinking
+  text with its signature, the Gemini adapter needs only the thought signature
+  (its summary is optional), and the OpenAI Responses adapter resends raw
+  `reasoning_text` broadly and `encrypted_content` only to the model and
+  dialect that minted it. A vendor needing another spelling can rewrite the
+  body with a jq `request_transforms` script.
 
 ## Compliance
 
@@ -433,6 +477,17 @@ with no provider key, via:
 ```sh
 make compliance-mock
 ```
+
+The OpenAI Responses adapter has an opt-in smoke test that talks to OpenRouter
+directly and exercises JSON, streaming, and reasoning replay:
+
+```sh
+OPENROUTER_API_KEY=... \
+  cargo test -p respondi-upstream-openai-responses --test upstream \
+  -- --ignored openrouter_smoke
+```
+
+Set `OPENROUTER_MODEL` to use another model.
 
 The WebSocket transport has its own compliance cases. They need a server-side
 runtime with header support on the handshake, which the suite provides when run

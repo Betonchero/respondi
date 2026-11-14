@@ -113,9 +113,17 @@ pub struct Reasoning {
     pub encrypted_content: Option<String>,
     /// The upstream dialect that produced [`Self::encrypted_content`].
     ///
-    /// Adapters replay the encrypted content only when this names their own
-    /// dialect; an absent value means the provenance is unknown.
+    /// Preserved from the upstream verbatim. Adapters replay the encrypted
+    /// content only when this names a known dialect and [`Self::model`] names
+    /// the model the content was minted by.
     pub format: Option<String>,
+    /// The model that produced this reasoning.
+    ///
+    /// A gateway extension alongside [`Self::format`]. Encrypted content is
+    /// replayed only to the exact model that minted it, so a blob behind an
+    /// aggregator cannot leak to a sibling model. Raw traces are replayed
+    /// regardless of this value.
+    pub model: Option<String>,
 }
 
 /// A compacted conversation item.
@@ -263,6 +271,8 @@ pub struct Request {
     pub max_output_tokens: Option<i64>,
     /// The maximum number of tool calls to make.
     pub max_tool_calls: Option<i64>,
+    /// The number of most likely tokens to return at each position.
+    pub top_logprobs: Option<i64>,
     /// The requested text output format.
     pub text_format: Option<TextFormat>,
     /// The requested reasoning effort.

@@ -20,6 +20,7 @@ use tracing::{Instrument, info, warn};
 
 use crate::conversation;
 use crate::error::ApiError;
+use crate::routing::{Provenance, response_mut};
 use crate::state::AppState;
 
 /// The most recent turns kept in one connection's cache.
@@ -116,18 +117,6 @@ async fn handle_text_frame(
     if let Err(error) = request.validate() {
         return fail_turn(socket, cache, referenced, error.into()).await;
     }
-    if request.model.is_none() && state.upstream().default_model().is_empty() {
-        return fail_turn(
-            socket,
-            cache,
-            referenced,
-            ApiError::invalid(
-                Some("model"),
-                "model is required when the upstream has no default_model",
-            ),
-        )
-        .await;
-    }
 
     let should_store = request.store == Some(true);
     if should_store && state.store().is_none() {
@@ -143,12 +132,15 @@ async fn handle_text_frame(
         .await;
     }
 
-    let history = match referenced.as_deref() {
+    let (history, parent_route) = match referenced.as_deref() {
         Some(id) => match cache.history(id) {
-            Some(history) => history,
+            Some(history) => (history, cache.route(id)),
             None => match state.store() {
                 Some(store) => match store.get(id).await {
-                    Ok(Some(turn)) => conversation::history(turn),
+                    Ok(Some(turn)) => {
+                        let route = conversation::route_hint(&turn);
+                        (conversation::history(turn), route)
+                    }
                     Ok(None) => {
                         return send_error(
                             socket,
@@ -167,10 +159,26 @@ async fn handle_text_frame(
                 }
             },
         },
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
 
-    let mut ir = convert::continuation_request(&request, history);
+    let requested_model = request.model.clone();
+    let route = match state.resolve(
+        requested_model.as_deref(),
+        parent_route
+            .as_ref()
+            .map(|(upstream, model)| (upstream.as_str(), model.as_str())),
+    ) {
+        Ok(route) => route,
+        Err(error) => return fail_turn(socket, cache, referenced, error).await,
+    };
+    let requested_display = requested_model
+        .clone()
+        .unwrap_or_else(|| route.qualified_model.clone());
+
+    let mut upstream_request = request.clone();
+    upstream_request.model = Some(route.model.clone());
+    let mut ir = convert::continuation_request(&upstream_request, history);
     // The client cannot send `stream`, but the WebSocket always streams.
     ir.stream = true;
 
@@ -190,12 +198,10 @@ async fn handle_text_frame(
     let resolved_input = ir.input.clone();
     let parent_id = referenced.clone();
     let store = state.store().cloned();
-    let model = request
-        .model
-        .clone()
-        .unwrap_or_else(|| state.upstream().default_model().to_owned());
+    let model = route.model.clone();
     info!(
         model = %model,
+        upstream = %route.name,
         continuation = referenced.is_some(),
         "websocket turn started"
     );
@@ -204,7 +210,7 @@ async fn handle_text_frame(
         return fail_turn(socket, cache, referenced, ApiError::too_many_requests()).await;
     };
 
-    let events = match state.upstream().stream(ir).await {
+    let events = match route.upstream.stream(ir).await {
         Ok(events) => events,
         Err(error) => {
             state.metrics().record_upstream_error();
@@ -215,7 +221,7 @@ async fn handle_text_frame(
 
     let response_id = ids::response_id();
     let created_at = respondi_protocol::now_unix();
-    let pricing = state.catalog().pricing(&model);
+    let pricing = state.catalog().pricing_for(&route.name, &route.model);
     let mut events = Box::pin(assemble::assemble(
         events,
         response_id,
@@ -223,7 +229,7 @@ async fn handle_text_frame(
         created_at,
         request,
         pricing,
-        state.upstream().reasoning_format(),
+        route.upstream.reasoning_format(),
     ));
 
     loop {
@@ -258,11 +264,30 @@ async fn handle_text_frame(
                 return send_envelope(socket, &envelope).await;
             }
             EventWait::Event(mut event) => {
+                if let Some(response) = response_mut(&mut event) {
+                    let served = if response.model.is_empty() {
+                        route.model.clone()
+                    } else {
+                        response.model.clone()
+                    };
+                    response.model = route.display_model(&served);
+                    Provenance {
+                        requested_model: &requested_display,
+                        served_model: &served,
+                        upstream: &route.name,
+                    }
+                    .apply(response);
+                }
                 if should_store
                     && let Some(response) = conversation::terminal_response_mut(&mut event)
                 {
-                    let turn =
-                        conversation::turn(response, resolved_input.clone(), parent_id.clone());
+                    let turn = conversation::turn(
+                        response,
+                        resolved_input.clone(),
+                        parent_id.clone(),
+                        route.name.clone(),
+                        route.model.clone(),
+                    );
                     response.store = conversation::persist(store.as_ref(), turn).await;
                 }
                 let terminal = conversation::terminal_response_mut(&mut event)
@@ -275,10 +300,13 @@ async fn handle_text_frame(
                         &response,
                         resolved_input,
                         convert::items_from_protocol(&response.output),
+                        route.name.clone(),
+                        route.model.clone(),
                     );
                     info!(
                         response_id = %response.id,
                         model = %model,
+                        upstream = %route.name,
                         "websocket response completed"
                     );
                     return FrameOutcome::Continue;
@@ -434,6 +462,8 @@ struct TurnCache {
 struct Turn {
     input: Vec<Item>,
     output: Vec<Item>,
+    upstream: String,
+    model: String,
     bytes: usize,
 }
 
@@ -449,7 +479,19 @@ impl TurnCache {
         Some(items)
     }
 
-    fn insert(&mut self, response: &ResponseResource, input: Vec<Item>, output: Vec<Item>) {
+    fn route(&self, id: &str) -> Option<(String, String)> {
+        let turn = self.turns.get(id)?;
+        Some((turn.upstream.clone(), turn.model.clone()))
+    }
+
+    fn insert(
+        &mut self,
+        response: &ResponseResource,
+        input: Vec<Item>,
+        output: Vec<Item>,
+        upstream: String,
+        model: String,
+    ) {
         let bytes = items_bytes(&input) + items_bytes(&output);
         if bytes > MAX_CACHED_BYTES {
             return;
@@ -461,6 +503,8 @@ impl TurnCache {
             Turn {
                 input,
                 output,
+                upstream,
+                model,
                 bytes,
             },
         );
@@ -581,10 +625,20 @@ mod tests {
     #[test]
     fn cache_returns_full_history() {
         let mut cache = TurnCache::new();
-        cache.insert(&response("resp_1"), turn("first"), turn("reply"));
+        cache.insert(
+            &response("resp_1"),
+            turn("first"),
+            turn("reply"),
+            "test".to_owned(),
+            "model".to_owned(),
+        );
 
         let history = cache.history("resp_1").expect("history");
         assert_eq!(history.len(), 2);
+        assert_eq!(
+            cache.route("resp_1"),
+            Some(("test".to_owned(), "model".to_owned()))
+        );
         assert!(cache.history("resp_missing").is_none());
     }
 
@@ -596,6 +650,8 @@ mod tests {
                 &response(&format!("resp_{index}")),
                 turn("input"),
                 Vec::new(),
+                "test".to_owned(),
+                "model".to_owned(),
             );
         }
 
@@ -608,7 +664,13 @@ mod tests {
     #[test]
     fn removing_a_turn_frees_its_budget() {
         let mut cache = TurnCache::new();
-        cache.insert(&response("resp_1"), turn("first"), Vec::new());
+        cache.insert(
+            &response("resp_1"),
+            turn("first"),
+            Vec::new(),
+            "test".to_owned(),
+            "model".to_owned(),
+        );
         let before = cache.bytes;
         cache.remove("resp_1");
 

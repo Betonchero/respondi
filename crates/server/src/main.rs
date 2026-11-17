@@ -162,7 +162,7 @@ impl Args {
 
 fn print_help() {
     println!(
-        "respondi {}\n\nUsage:\n  respondi [--config <path>]\n  respondi healthcheck [--url <url>]\n\nEnvironment:\n  RESPONDI_BIND  override server.bind\n  RESPONDI_HEALTHCHECK_URL  override the healthcheck URL\n  RUST_LOG       override logging.level",
+        "respondi {}\n\nUsage:\n  respondi [--config <path>]\n  respondi healthcheck [--url <url>]\n\nEnvironment:\n  RESPONDI_BIND           override server.bind\n  RESPONDI_DEFAULT_MODEL  override server.default_model\n  RESPONDI_SCRIPTS_DIR    override every upstreams.*.scripts_dir\n  RESPONDI_HEALTHCHECK_URL  override the healthcheck URL\n  RUST_LOG                override logging.level",
         env!("CARGO_PKG_VERSION")
     );
 }

@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Multiple upstreams in one gateway. Configure them as
+  `[upstreams.<name>]` and select one with a model prefix, as in
+  `openrouter/anthropic/claude-sonnet`. The longest configured prefix wins at a
+  `/` boundary, namespaced model ids stay intact, and an unprefixed model uses
+  `server.default_model` (a fully qualified id) or the only upstream.
+- Response provenance under `metadata.respondi`: `requested_model`,
+  `served_model`, and `upstream`. Client metadata is preserved.
+- Per-upstream catalog aggregation. Model ids are prefixed with the upstream
+  name, and `[catalog.providers.<name>]` can override `enabled`, `include`,
+  `exclude`, `static_models`, `transforms`, and models.dev settings. Pricing and
+  reasoning metadata are looked up for the resolved upstream and model.
+- Stored turns record the upstream and native model, so
+  `previous_response_id` continuations stay on the parent upstream unless an
+  explicit prefix overrides it.
 - OpenAI Responses API adapter (`kind = "openai-responses"`). It calls
   `POST {base_url}/responses`, maps the neutral request to flat Responses
   fields (input items, instructions, function tools, tool choice, sampling,
@@ -27,6 +41,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Breaking configuration change:** the single `[upstream]` table is now
+  `[upstreams.<name>]`, and `upstream.default_model` moved to
+  `server.default_model` as a fully qualified `<upstream>/<model>` id. Existing
+  single-provider files need both edits. `RESPONDI_DEFAULT_MODEL` now overrides
+  `server.default_model`, and `RESPONDI_SCRIPTS_DIR` applies to every upstream.
+- Responses are qualified with the upstream name when more than one upstream is
+  configured; with one upstream the model id is reported unchanged.
+- `GET /v1/models` ids are always prefixed with the upstream name and no longer
+  use `upstream.default_model` as a catalog fallback.
 - Reasoning provenance is `format` plus a gateway `model` extension, and the
   `format` names the upstream dialect rather than the adapter. Raw
   `reasoning_text` replays to any model; `encrypted_content` replays only when

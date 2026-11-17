@@ -3,13 +3,14 @@
 > Esperanto for *"to answer"*.
 
 `respondi` is a small, local, OpenResponses-compatible gateway written in
-Rust. It is designed to expose a single client contract — OpenResponses
+Rust. It exposes a single client contract — OpenResponses
 (`POST /v1/responses`, JSON and SSE, plus an optional WebSocket upgrade on the
-same route) — and translate requests to upstream providers such as OpenAI Chat
-Completions, the OpenAI Responses API, the Gemini Interactions API, or the
-Anthropic Messages API. Provider-specific dialects stay behind the adapter
-layer, so clients never speak Chat Completions, Responses, Anthropic Messages,
-or Gemini interactions directly.
+same route) — and translates requests to one or more upstream providers such as
+OpenAI Chat Completions, the OpenAI Responses API, the Gemini Interactions API,
+or the Anthropic Messages API. Provider-specific dialects stay behind the
+adapter layer, so clients never speak Chat Completions, Responses, Anthropic
+Messages, or Gemini interactions directly. A client selects an upstream by
+prefixing the model id, as in `openrouter/anthropic/claude-sonnet`.
 
 ## Build
 
@@ -24,7 +25,10 @@ cargo fmt --all -- --check
 
 ## Run
 
+The gateway needs at least one `[upstreams.<name>]`. Start from the example:
+
 ```sh
+cp respondi.example.toml respondi.toml
 cargo run -p respondi-server
 ```
 
@@ -152,7 +156,8 @@ default. Environment variables override the file:
 | Variable | Overrides |
 |---|---|
 | `RESPONDI_BIND` | `server.bind` |
-| `RESPONDI_SCRIPTS_DIR` | `upstream.scripts_dir` |
+| `RESPONDI_DEFAULT_MODEL` | `server.default_model` |
+| `RESPONDI_SCRIPTS_DIR` | every `upstreams.*.scripts_dir` |
 | `RESPONDI_CATALOG_CACHE_DIR` | `catalog.cache_dir` |
 | `RESPONDI_STORE_BACKEND` | `store.backend` |
 | `RESPONDI_STORE_PATH` | `store.path` |
@@ -166,19 +171,25 @@ Secrets use `env:NAME` values so they stay out of the file:
 [server]
 bind = "127.0.0.1:8080"
 # api_key = "env:RESPONDI_API_KEY"
+# Fully qualified: clients may omit a model, but the default names its upstream.
+default_model = "openrouter/liquid/lfm-3-1.7b"
 max_body_bytes = 16777216
 max_concurrent_requests = 64
 websocket_connection_limit_secs = 3600
 
-[upstream]
+[upstreams.openrouter]
 kind = "openai-chat"
 base_url = "https://openrouter.ai/api/v1"
 api_key = "env:OPENROUTER_API_KEY"
-default_model = "liquid/lfm-3-1.7b"
 timeout_secs = 120
 connect_timeout_secs = 10
 retry_attempts = 2
 retry_backoff_ms = 250
+
+[upstreams.openai]
+kind = "openai-chat"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
 
 [store]
 backend = "off" # or "redb"
@@ -191,28 +202,47 @@ level = "info"
 format = "text" # or "json"
 ```
 
-For Gemini, switch the adapter and endpoint:
+Each `[upstreams.<name>]` table is one provider. Names may not contain `/` or
+whitespace, and they are the routing prefixes clients use:
+
+- `openrouter/liquid/lfm-3-1.7b` routes to `openrouter` with the native model
+  `liquid/lfm-3-1.7b`. The longest configured prefix wins, matched only at a
+  `/` boundary.
+- An unprefixed model such as `gpt-4o-mini` uses the default upstream. With one
+  upstream, that is the only upstream; with several, set
+  `server.default_model`.
+- When more than one upstream is configured, responses are qualified with the
+  upstream name. A response served by `openai` for `gpt-4o-mini` reports
+  `"model": "openai/gpt-4o-mini"`.
+- `previous_response_id` continuations keep the parent turn's upstream and native
+  model unless the new request names an explicit prefix.
+
+For Gemini, add an upstream and point the default at it:
 
 ```toml
-[upstream]
+[server]
+default_model = "gemini/gemini-3.5-flash-lite"
+
+[upstreams.gemini]
 kind = "gemini-interactions"
 base_url = "https://generativelanguage.googleapis.com/v1beta"
 api_key = "env:GEMINI_API_KEY"
-default_model = "gemini-3.5-flash-lite"
 ```
 
 The Gemini adapter sends the key as `x-goog-api-key` and maps
 `reasoning.effort` to `generation_config.thinking_level`, requesting thinking
 summaries with `thinking_summaries = "auto"`.
 
-For Anthropic, switch the adapter and endpoint:
+For Anthropic, add an upstream and point the default at it:
 
 ```toml
-[upstream]
+[server]
+default_model = "anthropic/claude-opus-5-5"
+
+[upstreams.anthropic]
 kind = "anthropic-messages"
 base_url = "https://api.anthropic.com/v1"
 api_key = "env:ANTHROPIC_API_KEY"
-default_model = "claude-opus-5-5"
 ```
 
 The adapter sends `x-api-key`, `Authorization: Bearer`, and
@@ -232,14 +262,16 @@ Two settings are specific to this adapter:
   to `off` for one-shot prompts that would only pay the cache-write premium, or
   for a legacy Bedrock integration, which rejects the top-level field.
 
-For OpenAI's Responses API, switch the adapter and endpoint:
+For OpenAI's Responses API, add an upstream with that adapter:
 
 ```toml
-[upstream]
+[server]
+default_model = "openai-responses/gpt-4o-mini"
+
+[upstreams.openai-responses]
 kind = "openai-responses"
 base_url = "https://api.openai.com/v1"
 api_key = "env:OPENAI_API_KEY"
-default_model = "gpt-4o-mini"
 ```
 
 The adapter calls `POST {base_url}/responses` with a bearer token. The same
@@ -294,14 +326,14 @@ The encoder always writes `max_completion_tokens`; providers that still require
 [`examples/transforms/`](examples/transforms):
 
 ```toml
-[upstream]
+[upstreams.openrouter]
 scripts_dir = "examples/transforms"
 
-[[upstream.request_transforms]]
+[[upstreams.openrouter.request_transforms]]
 id = "max-tokens"
 path = "max-tokens.jq"
 
-[[upstream.request_transforms]]
+[[upstreams.openrouter.request_transforms]]
 id = "effort"
 path = "deepseek-reasoning-effort.jq"
 ```
@@ -311,7 +343,7 @@ append any new ones, so the most specific definition wins while provider order
 is preserved:
 
 ```toml
-[[upstream.models."deepseek-flash".request_transforms]]
+[[upstreams.openrouter.models."deepseek-flash".request_transforms]]
 id = "effort"
 script = '.reasoning_effort = "max"'
 ```
@@ -332,7 +364,7 @@ Charm Hyper, which keeps the fields clients actually use:
 {
   "object": "list",
   "data": [{
-    "id": "deepseek-flash",
+    "id": "openrouter/deepseek-flash",
     "object": "model",
     "created": 0,
     "owned_by": "respondi",
@@ -350,16 +382,23 @@ Charm Hyper, which keeps the fields clients actually use:
 }
 ```
 
-The catalog is built at startup and refreshed in the background:
+The catalog is aggregated from every upstream into one snapshot. Each
+upstream is fetched and enriched independently, then its model ids are prefixed
+with the upstream name (`openai/gpt-4o-mini`), so identical native ids on two
+providers stay distinct. The catalog is built at startup and refreshed in the
+background:
 
-1. `GET {upstream.base_url}{catalog.upstream_path}`, if the provider has one.
-2. Optional `catalog.transforms` jq scripts reshape the raw response.
+1. `GET {upstream.base_url}{catalog.upstream_path}` for each enabled upstream,
+   if it has one.
+2. Optional `catalog.transforms` (or a provider override) reshape that raw
+   response.
 3. The normalizer maps common fields (`context_length`, `max_model_len`,
    `inputTokenLimit`, `top_provider.max_completion_tokens`, `architecture`,
    `supported_parameters`, `reasoning`, `pricing`, and more).
-4. Optional models.dev enrichment fills gaps.
-5. `catalog.static_models` overrides everything and is served even when the
-   upstream has no `/models`.
+4. Optional models.dev enrichment fills gaps, independently per upstream.
+5. `catalog.static_models` (or a provider override) takes precedence and is
+   served even when the upstream has no `/models`.
+6. Per-provider filters run on the native id before it is prefixed.
 
 ```toml
 [catalog]
@@ -386,20 +425,30 @@ source = "catalog"
 provider = "deepseek"
 refresh_secs = 86400
 mode = "fill"
+
+[catalog.providers.openrouter]
+# enabled = false leaves this upstream out of the catalog entirely.
+# These replace the global include/exclude, static_models, and transforms.
+include = ["anthropic/*", "openai/*"]
+exclude = ["*-embedding"]
+models_dev = { provider = "openrouter", mode = "override" }
 ```
 
 `catalog.transforms` are compiled at startup and run on the raw upstream JSON;
-a failure keeps the previous catalog. `scripts_dir` defaults to
-`upstream.scripts_dir`; [`examples/catalog/`](examples/catalog) has an
-OpenRouter example.
+a failure keeps the previous catalog. `scripts_dir` defaults to each upstream's
+`scripts_dir`; [`examples/catalog/`](examples/catalog) has an OpenRouter
+example. Provider settings replace the global values when present, so a
+provider `include` does not merge with `catalog.include`. A provider can also
+disable models.dev independently with `models_dev = { enabled = false }`.
 
 models.dev is opt-in and MIT-licensed. `source = "catalog"` fetches about 675 KB
 gzipped and includes `cost` and `reasoning_options`; `source = "models"` is
 about 59 KB but has no pricing or effort levels. Set `provider` to the
 models.dev provider id so lookups match upstream model ids exactly. Use `path`
 to read a pinned local snapshot instead of fetching, and `aliases` when the
-upstream renames a model. When `cache_dir` is set, raw payloads are cached so
-restarts and offline runs keep the last good catalog.
+upstream renames a model. The payload is fetched once and shared, but enrichment
+uses each upstream's provider and mode. When `cache_dir` is set, raw payloads
+are cached so restarts and offline runs keep the last good catalog.
 
 If `server.api_key` is set, `/v1/models` requires the same bearer token as the
 other routes. Set `catalog.enabled = false` to remove the route entirely.
@@ -419,7 +468,12 @@ These are gateway extensions, not part of OpenResponses compliance.
   if a vendor needs the field renamed or removed; the gateway never exposes
   provider cache controls on the front door.
 - Model provenance is reserved for `metadata.respondi` (a JSON object encoded as
-  a string). The gateway only adds it when the client did not set the key.
+  a string). It records `requested_model` (as the client wrote it),
+  `served_model` (the provider-native id), and `upstream` (the configured name).
+  The gateway only adds it when the client did not set the key.
+- The catalog is scoped by upstream: `usage.cost_usd` and reasoning metadata use
+  the resolved upstream's native model, not another provider's identically named
+  model. A raw id shared by several upstreams has no unambiguous price.
 - A reasoning item may carry `format`, naming the dialect that produced its
   `encrypted_content`, and `model`, naming the model that minted it. Both are
   gateway extensions. Raw traces (`content`) are replayed to any model. An

@@ -2,16 +2,26 @@
 #
 # Copy to `respondi.toml` and edit. Environment variables override the file:
 #   RESPONDI_BIND              -> server.bind
-#   RESPONDI_SCRIPTS_DIR       -> upstream.scripts_dir
+#   RESPONDI_DEFAULT_MODEL     -> server.default_model
+#   RESPONDI_SCRIPTS_DIR       -> every upstreams.*.scripts_dir
 #   RESPONDI_CATALOG_CACHE_DIR -> catalog.cache_dir
 #   RUST_LOG                   -> logging.level
 # Secrets should be written as `env:NAME` so they stay out of the file.
+#
+# Model ids are routed as `<upstream>/<model>`. The gateway strips the longest
+# configured upstream prefix at a `/` boundary, so an upstream named
+# `openrouter` can serve `openrouter/anthropic/claude-sonnet`. An unprefixed
+# model uses the default upstream.
 
 [server]
 # Loopback by default. In a container set RESPONDI_BIND=0.0.0.0:8080.
 bind = "127.0.0.1:8080"
 # Optional. When set, clients must send `Authorization: Bearer <key>`.
 # api_key = "env:RESPONDI_API_KEY"
+# The model used when a request omits one. It must be fully qualified as
+# `<upstream>/<model>`. With one upstream, an unprefixed request model also
+# routes there.
+default_model = "openai/gpt-4o-mini"
 # Largest accepted request body, in bytes. Defaults to 16 MiB.
 max_body_bytes = 16777216
 # Maximum number of responses handled at once. Defaults to 64.
@@ -21,7 +31,9 @@ max_concurrent_requests = 64
 # `websocket_connection_limit_reached` error before the server closes it.
 websocket_connection_limit_secs = 3600
 
-[upstream]
+# Each upstream name is the prefix clients use in model ids. Names may not
+# contain `/` or whitespace.
+[upstreams.openai]
 # `openai-chat` (OpenAI-compatible Chat Completions),
 # `openai-responses` (OpenAI Responses API),
 # `gemini-interactions` (Gemini Interactions API), or `anthropic-messages`
@@ -29,32 +41,26 @@ websocket_connection_limit_secs = 3600
 kind = "openai-chat"
 base_url = "https://api.openai.com/v1"
 api_key = "env:OPENAI_API_KEY"
-default_model = "gpt-4o-mini"
 # For Gemini:
 # kind = "gemini-interactions"
 # base_url = "https://generativelanguage.googleapis.com/v1beta"
 # api_key = "env:GEMINI_API_KEY"
-# default_model = "gemini-3.5-flash-lite"
 # For the OpenAI Responses API:
 # kind = "openai-responses"
 # base_url = "https://api.openai.com/v1"
 # api_key = "env:OPENAI_API_KEY"
-# default_model = "gpt-4o-mini"
 # For OpenRouter's Responses endpoint:
 # kind = "openai-responses"
 # base_url = "https://openrouter.ai/api/v1"
 # api_key = "env:OPENROUTER_API_KEY"
-# default_model = "openai/gpt-4o-mini"
 # For Anthropic:
 # kind = "anthropic-messages"
 # base_url = "https://api.anthropic.com/v1"
 # api_key = "env:ANTHROPIC_API_KEY"
-# default_model = "claude-opus-5-5"
 # For OpenRouter's Messages endpoint:
 # kind = "anthropic-messages"
 # base_url = "https://openrouter.ai/api/v1"
 # api_key = "env:OPENROUTER_API_KEY"
-# default_model = "anthropic/claude-sonnet-5-5"
 # Anthropic Messages only. The `anthropic-version` header. It pins the API
 # contract, not the features: a version only adds optional inputs, so newer
 # capabilities work under an older one. `2026-10-21` and later removed the
@@ -74,21 +80,28 @@ retry_backoff_ms = 250
 # Copy the scripts you need from `examples/transforms`.
 scripts_dir = "scripts"
 
+# Add more providers under their own names. Then point server.default_model at
+# one of them, for example "openrouter/liquid/lfm-3-1.7b".
+# [upstreams.openrouter]
+# kind = "openai-chat"
+# base_url = "https://openrouter.ai/api/v1"
+# api_key = "env:OPENROUTER_API_KEY"
+
 # Optional jq transforms run on the encoded request body just before it is sent
 # upstream. Each transform needs a unique `id` and exactly one of `script` or
 # `path`. Model transforms with the same id replace the provider transform;
 # model-only transforms are appended.
 #
-# [[upstream.request_transforms]]
+# [[upstreams.openai.request_transforms]]
 # id = "max-tokens"
 # path = "max-tokens.jq"
 #
-# [[upstream.request_transforms]]
+# [[upstreams.openai.request_transforms]]
 # id = "effort"
 # script = '.reasoning_effort = "max"'
 #
 # # Override the provider "effort" transform for one model.
-# [[upstream.models."deepseek-flash".request_transforms]]
+# [[upstreams.openai.models."deepseek-flash".request_transforms]]
 # id = "effort"
 # script = '.reasoning_effort = "high"'
 
@@ -99,26 +112,31 @@ enabled = true
 refresh_secs = 3600
 # Upstream model-list timeout, in seconds.
 fetch_timeout_secs = 10
-# Path appended to upstream.base_url. Empty disables upstream discovery.
+# Path appended to each upstream.base_url. Empty disables upstream discovery.
 upstream_path = "/models"
-# Glob filters on the model id. `include` is applied first.
+# Glob filters on the provider-native model id. `include` is applied first.
+# These are the defaults for every upstream; a [catalog.providers.<name>]
+# block replaces them for that upstream.
 # include = ["deepseek-*"]
 # exclude = ["*-embedding"]
 # Persist raw source payloads so restarts work offline. Empty disables it.
 # cache_dir = "/var/cache/respondi/catalog"
-# Where catalog jq scripts live. Defaults to upstream.scripts_dir.
+# Where catalog jq scripts live. Defaults to each upstream's scripts_dir.
 # scripts_dir = "examples/catalog"
 # Fallback owned_by when the upstream does not provide one.
 owned_by = "respondi"
 
-# jq transforms on the raw upstream response, before normalization.
+# jq transforms on the raw upstream response, before normalization. These
+# apply to every provider unless a [catalog.providers.<name>] block overrides
+# them.
 #
 # [[catalog.transforms]]
 # id = "openrouter"
 # path = "openrouter-models.jq"
 
 # Static entries always override discovered values and are served even when the
-# upstream has no /models endpoint.
+# upstream has no /models endpoint. These are global defaults; provider blocks
+# can replace them.
 #
 # [[catalog.static_models]]
 # id = "deepseek-flash"
@@ -130,6 +148,17 @@ owned_by = "respondi"
 # default_reasoning_effort = "high"
 # capabilities = { vision = false, tools = true, structured_output = true }
 # pricing = { input = 0.33, output = 1.31, cache_hit = 0.03, cache_create = 0.0 }
+
+# Per-upstream catalog overrides. The catalog prefixes every id with its
+# upstream name, so the same native id can carry a different price per
+# provider. `include`, `exclude`, `static_models`, and `transforms` replace the
+# global values when present; `enabled = false` leaves that upstream out.
+#
+# [catalog.providers.openrouter]
+# enabled = true
+# include = ["anthropic/*", "openai/*"]
+# exclude = ["*-embedding"]
+# models_dev = { enabled = true, provider = "openrouter", mode = "override" }
 
 [catalog.models_dev]
 # Opt-in enrichment from models.dev (MIT). Live fetch by default, cached to

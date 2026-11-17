@@ -31,6 +31,12 @@ pub struct StoredTurn {
     pub created_at: i64,
     /// The response ID this turn continued from, when known.
     pub parent_id: Option<String>,
+    /// The upstream that served the turn, when known.
+    #[serde(default)]
+    pub upstream: Option<String>,
+    /// The provider-native model that served the turn, when known.
+    #[serde(default)]
+    pub model: Option<String>,
     /// The resolved input sent to the upstream.
     pub input: Vec<Item>,
     /// The output items produced by the upstream.
@@ -458,6 +464,8 @@ mod tests {
             id: id.to_owned(),
             created_at: now_unix() as i64,
             parent_id: None,
+            upstream: Some("test".to_owned()),
+            model: Some("test-model".to_owned()),
             input: vec![Item::Message(Message {
                 role: Role::User,
                 parts: vec![Part::Text(text.to_owned())],

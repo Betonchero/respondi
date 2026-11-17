@@ -18,6 +18,7 @@ use tracing::Instrument;
 
 use crate::conversation;
 use crate::error::ApiError;
+use crate::routing::{Provenance, response_mut};
 use crate::state::AppState;
 
 /// Build the route table.
@@ -82,13 +83,16 @@ async fn create_response(
     }
 
     let parent_id = request.previous_response_id.clone();
-    let history = match parent_id.as_deref() {
+    let (history, parent_route) = match parent_id.as_deref() {
         Some(id) => {
             let Some(store) = state.store() else {
                 return Err(ApiError::previous_response_not_found(Some(id)));
             };
             match store.get(id).await {
-                Ok(Some(turn)) => conversation::history(turn),
+                Ok(Some(turn)) => {
+                    let route = conversation::route_hint(&turn);
+                    (conversation::history(turn), route)
+                }
                 Ok(None) => return Err(ApiError::previous_response_not_found(Some(id))),
                 Err(error) => {
                     tracing::warn!(error = %error, previous_response_id = %id, "failed to load response turn");
@@ -96,17 +100,23 @@ async fn create_response(
                 }
             }
         }
-        None => Vec::new(),
+        None => (Vec::new(), None),
     };
 
-    if request.model.is_none() && state.upstream().default_model().is_empty() {
-        return Err(ApiError::invalid(
-            Some("model"),
-            "model is required when the upstream has no default_model",
-        ));
-    }
+    let requested_model = request.model.clone();
+    let route = state.resolve(
+        requested_model.as_deref(),
+        parent_route
+            .as_ref()
+            .map(|(upstream, model)| (upstream.as_str(), model.as_str())),
+    )?;
+    let requested_display = requested_model
+        .clone()
+        .unwrap_or_else(|| route.qualified_model.clone());
 
-    let ir_request = convert::continuation_request(&request, history);
+    let mut upstream_request = request.clone();
+    upstream_request.model = Some(route.model.clone());
+    let ir_request = convert::continuation_request(&upstream_request, history);
     if parent_id.is_some() && !conversation::tool_outputs_resolve(&ir_request.input) {
         return Err(ApiError::invalid(
             Some("input"),
@@ -120,7 +130,7 @@ async fn create_response(
 
     if ir_request.stream {
         state.metrics().record_stream();
-        let events = match state.upstream().stream(ir_request).await {
+        let events = match route.upstream.stream(ir_request).await {
             Ok(events) => events,
             Err(error) => {
                 state.metrics().record_upstream_error();
@@ -129,30 +139,48 @@ async fn create_response(
         };
         let id = ids::response_id();
         let created_at = respondi_protocol::now_unix();
-        let model = request
-            .model
-            .clone()
-            .unwrap_or_else(|| state.upstream().default_model().to_owned());
-        let pricing = state.catalog().pricing(&model);
+        let pricing = state.catalog().pricing_for(&route.name, &route.model);
         let store = state.store().cloned();
         let parent_id = parent_id.clone();
         let frames = assemble::assemble(
             events,
             id,
-            model,
+            route.model.clone(),
             created_at,
             request,
             pricing,
-            state.upstream().reasoning_format(),
+            route.upstream.reasoning_format(),
         )
         .then(move |mut event| {
             let store = store.clone();
             let input = resolved_input.clone();
             let parent_id = parent_id.clone();
+            let route = route.clone();
+            let requested_display = requested_display.clone();
             async move {
+                if let Some(response) = response_mut(&mut event) {
+                    let served = if response.model.is_empty() {
+                        route.model.clone()
+                    } else {
+                        response.model.clone()
+                    };
+                    response.model = route.display_model(&served);
+                    Provenance {
+                        requested_model: &requested_display,
+                        served_model: &served,
+                        upstream: &route.name,
+                    }
+                    .apply(response);
+                }
                 if let Some(response) = conversation::terminal_response_mut(&mut event) {
                     response.store = if should_store {
-                        let turn = conversation::turn(response, input, parent_id);
+                        let turn = conversation::turn(
+                            response,
+                            input,
+                            parent_id,
+                            route.name.clone(),
+                            route.model.clone(),
+                        );
                         conversation::persist(store.as_ref(), turn).await
                     } else {
                         false
@@ -177,7 +205,7 @@ async fn create_response(
     }
 
     let _permit = permit;
-    let response = match state.upstream().complete(ir_request).await {
+    let response = match route.upstream.complete(ir_request).await {
         Ok(response) => response,
         Err(error) => {
             state.metrics().record_upstream_error();
@@ -187,17 +215,33 @@ async fn create_response(
 
     let id = ids::response_id();
     let created_at = respondi_protocol::now_unix();
-    let pricing = state.catalog().pricing(&response.model).or_else(|| {
-        request
-            .model
-            .as_deref()
-            .and_then(|model| state.catalog().pricing(model))
-    });
+    let served = if response.model.is_empty() {
+        route.model.clone()
+    } else {
+        response.model.clone()
+    };
+    let pricing = state
+        .catalog()
+        .pricing_for(&route.name, &served)
+        .or_else(|| state.catalog().pricing_for(&route.name, &route.model));
     let mut resource =
         convert::response_to_protocol(&response, &request, id, created_at, pricing.as_ref());
+    resource.model = route.display_model(&served);
+    Provenance {
+        requested_model: &requested_display,
+        served_model: &served,
+        upstream: &route.name,
+    }
+    .apply(&mut resource);
 
     if should_store {
-        let turn = conversation::turn(&resource, resolved_input, parent_id);
+        let turn = conversation::turn(
+            &resource,
+            resolved_input,
+            parent_id,
+            route.name.clone(),
+            route.model.clone(),
+        );
         resource.store = conversation::persist(state.store(), turn).await;
     }
 

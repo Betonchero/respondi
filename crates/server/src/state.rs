@@ -1,5 +1,6 @@
 //! Shared application state.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,13 +10,17 @@ use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::catalog::CatalogState;
-use crate::config::{Config, ConfigError};
+use crate::config::{Config, ConfigError, Upstream};
+use crate::error::ApiError;
 use crate::metrics::Metrics;
+use crate::routing::{Resolved, split_model};
 
 /// State shared by every request handler.
 #[derive(Clone)]
 pub struct AppState {
-    upstream: Arc<dyn UpstreamTrait>,
+    upstreams: Arc<BTreeMap<String, Arc<dyn UpstreamTrait>>>,
+    default_upstream: Option<String>,
+    default_model: Option<(String, String)>,
     catalog: Arc<CatalogState>,
     client_api_key: Option<String>,
     max_body_bytes: usize,
@@ -28,8 +33,35 @@ pub struct AppState {
 impl AppState {
     /// Build state from configuration.
     pub fn from_config(config: &Config) -> Result<Self, ConfigError> {
+        config.validate()?;
+
+        let mut upstreams = BTreeMap::new();
+        for (name, settings) in &config.upstreams {
+            upstreams.insert(name.clone(), build_upstream(name, settings, config)?);
+        }
+
+        let default_model = (!config.server.default_model.is_empty())
+            .then(|| {
+                split_model(
+                    &config.server.default_model,
+                    config.upstreams.keys().map(String::as_str),
+                )
+                .map(|qualified| (qualified.name, qualified.model.to_owned()))
+            })
+            .flatten();
+        let default_upstream = default_model
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .or_else(|| {
+                (upstreams.len() == 1)
+                    .then(|| upstreams.keys().next().cloned())
+                    .flatten()
+            });
+
         Ok(Self {
-            upstream: build_upstream(config)?,
+            upstreams: Arc::new(upstreams),
+            default_upstream,
+            default_model,
             catalog: CatalogState::from_config(config)?,
             client_api_key: config.server.api_key.clone(),
             max_body_bytes: config.server.max_body_bytes,
@@ -44,8 +76,32 @@ impl AppState {
 
     /// Build state around an already-constructed upstream, for tests.
     pub fn new(upstream: Arc<dyn UpstreamTrait>, client_api_key: Option<String>) -> Self {
+        let name = "default".to_owned();
+        let model = upstream.default_model().to_owned();
+        let default_model = (!model.is_empty()).then(|| (name.clone(), model));
+        let upstreams = BTreeMap::from([(name, upstream)]);
+        Self::with_upstreams(upstreams, default_model, client_api_key)
+    }
+
+    /// Build state around a map of upstreams, for tests.
+    pub fn with_upstreams(
+        upstreams: BTreeMap<String, Arc<dyn UpstreamTrait>>,
+        default_model: Option<(String, String)>,
+        client_api_key: Option<String>,
+    ) -> Self {
+        let default_upstream = default_model
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .or_else(|| {
+                (upstreams.len() == 1)
+                    .then(|| upstreams.keys().next().cloned())
+                    .flatten()
+            });
+
         Self {
-            upstream,
+            upstreams: Arc::new(upstreams),
+            default_upstream,
+            default_model,
             catalog: CatalogState::disabled(),
             client_api_key,
             max_body_bytes: 16 * 1024 * 1024,
@@ -74,9 +130,78 @@ impl AppState {
         self
     }
 
-    /// The configured upstream.
-    pub fn upstream(&self) -> &Arc<dyn UpstreamTrait> {
-        &self.upstream
+    /// Resolve a requested model and an optional parent route.
+    ///
+    /// A prefixed model always wins. Without a prefix, a continuation stays on
+    /// the parent's upstream; otherwise the configured default upstream is
+    /// used.
+    pub(crate) fn resolve(
+        &self,
+        requested: Option<&str>,
+        parent: Option<(&str, &str)>,
+    ) -> Result<Resolved, ApiError> {
+        if let Some(model) = requested {
+            if let Some(qualified) = split_model(model, self.upstreams.keys().map(String::as_str)) {
+                return self.resolved(&qualified.name, qualified.model);
+            }
+            if let Some((name, _)) = parent
+                && self.upstreams.contains_key(name)
+            {
+                return self.resolved(name, model);
+            }
+            let Some(name) = self.default_upstream.as_deref() else {
+                return Err(ApiError::invalid(
+                    Some("model"),
+                    "model must name a configured upstream when the gateway has no default upstream",
+                ));
+            };
+            return self.resolved(name, model);
+        }
+
+        if let Some((name, model)) = parent {
+            if self.upstreams.contains_key(name) {
+                return self.resolved(name, model);
+            }
+            if let Some(default) = self.default_upstream.as_deref() {
+                return self.resolved(default, model);
+            }
+        }
+
+        if let Some((name, model)) = &self.default_model {
+            return self.resolved(name, model);
+        }
+
+        if let Some(name) = self.default_upstream.as_deref() {
+            let model = self
+                .upstreams
+                .get(name)
+                .map(|upstream| upstream.default_model())
+                .unwrap_or_default();
+            if !model.is_empty() {
+                return self.resolved(name, model);
+            }
+        }
+
+        Err(ApiError::invalid(
+            Some("model"),
+            "model is required when no server.default_model is configured",
+        ))
+    }
+
+    fn resolved(&self, name: &str, model: &str) -> Result<Resolved, ApiError> {
+        let Some(upstream) = self.upstreams.get(name) else {
+            return Err(ApiError::invalid(
+                Some("model"),
+                format!("there is no configured upstream named {name:?}"),
+            ));
+        };
+        Ok(Resolved {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            qualified_model: format!("{name}/{model}"),
+            upstream: Arc::clone(upstream),
+            upstream_count: self.upstreams.len(),
+        })
     }
 
     /// The model catalog.
@@ -131,26 +256,39 @@ fn build_store(config: &Config) -> Result<Option<Arc<dyn Store>>, ConfigError> {
     Ok(Some(Arc::new(store)))
 }
 
-fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError> {
-    let kind = config.upstream.kind.as_str();
+fn build_upstream(
+    name: &str,
+    settings: &Upstream,
+    config: &Config,
+) -> Result<Arc<dyn UpstreamTrait>, ConfigError> {
+    let default_model = split_model(
+        &config.server.default_model,
+        config.upstreams.keys().map(String::as_str),
+    )
+    .filter(|qualified| qualified.name == name)
+    .map(|qualified| qualified.model.to_owned())
+    .unwrap_or_default();
+    let field = format!("upstreams.{name}");
+    let kind = settings.kind.as_str();
+
     if kind == respondi_upstream_anthropic_messages::FORMAT {
         let client = respondi_upstream_anthropic_messages::AnthropicMessages::new(
             respondi_upstream_anthropic_messages::Config {
-                base_url: config.upstream.base_url.clone(),
-                api_key: config.upstream.api_key.clone(),
-                default_model: config.upstream.default_model.clone(),
-                version: config.upstream.anthropic_version.clone(),
-                cache_control: config.upstream.anthropic_cache_control,
-                timeout: config.upstream.timeout(),
-                connect_timeout: config.upstream.connect_timeout(),
-                retry_attempts: config.upstream.retry_attempts,
-                retry_backoff: config.upstream.retry_backoff(),
-                scripts_dir: config.upstream.scripts_dir.clone().into(),
-                request_transforms: config.upstream.request_transforms.clone(),
+                base_url: settings.base_url.clone(),
+                api_key: settings.api_key.clone(),
+                default_model,
+                version: settings.anthropic_version.clone(),
+                cache_control: settings.anthropic_cache_control,
+                timeout: settings.timeout(),
+                connect_timeout: settings.connect_timeout(),
+                retry_attempts: settings.retry_attempts,
+                retry_backoff: settings.retry_backoff(),
+                scripts_dir: settings.scripts_dir.clone().into(),
+                request_transforms: settings.request_transforms.clone(),
             },
         )
         .map_err(|error| ConfigError::Invalid {
-            field: "upstream".to_owned(),
+            field,
             message: error.to_string(),
         })?;
         return Ok(Arc::new(client));
@@ -159,19 +297,19 @@ fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError
     if kind == respondi_upstream_openai_responses::FORMAT {
         let client = respondi_upstream_openai_responses::OpenAiResponses::new(
             respondi_upstream_openai_responses::Config {
-                base_url: config.upstream.base_url.clone(),
-                api_key: config.upstream.api_key.clone(),
-                default_model: config.upstream.default_model.clone(),
-                timeout: config.upstream.timeout(),
-                connect_timeout: config.upstream.connect_timeout(),
-                retry_attempts: config.upstream.retry_attempts,
-                retry_backoff: config.upstream.retry_backoff(),
-                scripts_dir: config.upstream.scripts_dir.clone().into(),
-                request_transforms: config.upstream.request_transforms.clone(),
+                base_url: settings.base_url.clone(),
+                api_key: settings.api_key.clone(),
+                default_model,
+                timeout: settings.timeout(),
+                connect_timeout: settings.connect_timeout(),
+                retry_attempts: settings.retry_attempts,
+                retry_backoff: settings.retry_backoff(),
+                scripts_dir: settings.scripts_dir.clone().into(),
+                request_transforms: settings.request_transforms.clone(),
             },
         )
         .map_err(|error| ConfigError::Invalid {
-            field: "upstream".to_owned(),
+            field,
             message: error.to_string(),
         })?;
         return Ok(Arc::new(client));
@@ -180,19 +318,19 @@ fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError
     if kind == respondi_upstream_gemini_interactions::FORMAT {
         let client = respondi_upstream_gemini_interactions::GeminiInteractions::new(
             respondi_upstream_gemini_interactions::Config {
-                base_url: config.upstream.base_url.clone(),
-                api_key: config.upstream.api_key.clone(),
-                default_model: config.upstream.default_model.clone(),
-                timeout: config.upstream.timeout(),
-                connect_timeout: config.upstream.connect_timeout(),
-                retry_attempts: config.upstream.retry_attempts,
-                retry_backoff: config.upstream.retry_backoff(),
-                scripts_dir: config.upstream.scripts_dir.clone().into(),
-                request_transforms: config.upstream.request_transforms.clone(),
+                base_url: settings.base_url.clone(),
+                api_key: settings.api_key.clone(),
+                default_model,
+                timeout: settings.timeout(),
+                connect_timeout: settings.connect_timeout(),
+                retry_attempts: settings.retry_attempts,
+                retry_backoff: settings.retry_backoff(),
+                scripts_dir: settings.scripts_dir.clone().into(),
+                request_transforms: settings.request_transforms.clone(),
             },
         )
         .map_err(|error| ConfigError::Invalid {
-            field: "upstream".to_owned(),
+            field,
             message: error.to_string(),
         })?;
         return Ok(Arc::new(client));
@@ -200,7 +338,7 @@ fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError
 
     if kind != respondi_upstream_openai_chat::FORMAT {
         return Err(ConfigError::Invalid {
-            field: "upstream.kind".to_owned(),
+            field: format!("{field}.kind"),
             message: format!(
                 "unsupported upstream kind {kind:?}; expected {:?}, {:?}, {:?}, or {:?}",
                 respondi_upstream_openai_chat::FORMAT,
@@ -212,18 +350,18 @@ fn build_upstream(config: &Config) -> Result<Arc<dyn UpstreamTrait>, ConfigError
     }
 
     let client = OpenAiChat::new(AdapterConfig {
-        base_url: config.upstream.base_url.clone(),
-        api_key: config.upstream.api_key.clone(),
-        default_model: config.upstream.default_model.clone(),
-        timeout: config.upstream.timeout(),
-        connect_timeout: config.upstream.connect_timeout(),
-        retry_attempts: config.upstream.retry_attempts,
-        retry_backoff: config.upstream.retry_backoff(),
-        scripts_dir: config.upstream.scripts_dir.clone().into(),
-        request_transforms: config.upstream.request_transforms.clone(),
+        base_url: settings.base_url.clone(),
+        api_key: settings.api_key.clone(),
+        default_model,
+        timeout: settings.timeout(),
+        connect_timeout: settings.connect_timeout(),
+        retry_attempts: settings.retry_attempts,
+        retry_backoff: settings.retry_backoff(),
+        scripts_dir: settings.scripts_dir.clone().into(),
+        request_transforms: settings.request_transforms.clone(),
     })
     .map_err(|error| ConfigError::Invalid {
-        field: "upstream".to_owned(),
+        field,
         message: error.to_string(),
     })?;
     Ok(Arc::new(client))

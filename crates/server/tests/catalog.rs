@@ -1,9 +1,13 @@
 //! End-to-end tests for the optional `GET /v1/models` catalog.
 
+use std::collections::BTreeMap;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use respondi_core::Transform;
-use respondi_server::config::{CatalogConfig, Config, ModelsDevConfig, Upstream};
+use respondi_core::{Pricing, StaticModel, Transform};
+use respondi_server::config::{
+    CatalogConfig, CatalogProviderConfig, Config, ModelsDevConfig, Upstream,
+};
 use respondi_server::{AppState, app};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -30,11 +34,14 @@ async fn get_models(state: AppState) -> (StatusCode, Value) {
 
 fn config(base_url: String) -> Config {
     Config {
-        upstream: Upstream {
-            base_url,
-            api_key: Some("test-key".to_owned()),
-            ..Upstream::default()
-        },
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                base_url,
+                api_key: Some("test-key".to_owned()),
+                ..Upstream::default()
+            },
+        )]),
         catalog: CatalogConfig {
             refresh_secs: 0,
             ..CatalogConfig::default()
@@ -66,7 +73,7 @@ async fn lists_models_from_the_upstream() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["object"], "list");
-    assert_eq!(body["data"][0]["id"], "mock-model");
+    assert_eq!(body["data"][0]["id"], "openai/mock-model");
     assert_eq!(body["data"][0]["owned_by"], "mock");
     assert_eq!(body["data"][0]["created"], 1_700_000_000);
 }
@@ -90,13 +97,13 @@ async fn uses_google_api_key_for_gemini_catalog() {
         .await;
 
     let mut settings = config(server.uri());
-    settings.upstream.kind = respondi_upstream_gemini_interactions::FORMAT.to_owned();
-    settings.upstream.default_model = "gemini-3.5-flash-lite".to_owned();
+    settings.upstreams.get_mut("openai").expect("upstream").kind =
+        respondi_upstream_gemini_interactions::FORMAT.to_owned();
 
     let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["data"][0]["id"], "gemini-3.5-flash-lite");
+    assert_eq!(body["data"][0]["id"], "openai/gemini-3.5-flash-lite");
     assert_eq!(body["data"][0]["display_name"], "Gemini 3.5 Flash Lite");
     assert_eq!(body["data"][0]["context_window"], 1000000);
 }
@@ -178,7 +185,7 @@ async fn serves_static_models_without_an_upstream() {
     let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["data"][0]["id"], "static-model");
+    assert_eq!(body["data"][0]["id"], "openai/static-model");
     assert_eq!(body["data"][0]["display_name"], "Static Model");
     assert_eq!(body["data"][0]["context_window"], 4096);
 }
@@ -206,7 +213,7 @@ async fn applies_raw_upstream_transforms() {
     let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["data"][0]["id"], "renamed");
+    assert_eq!(body["data"][0]["id"], "openai/renamed");
     assert_eq!(body["data"][0]["display_name"], "Renamed Model");
     assert_eq!(body["data"][0]["context_window"], 8192);
 }
@@ -225,4 +232,313 @@ async fn omits_the_route_when_disabled() {
 
     let response = app(state).oneshot(request).await.expect("response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+fn multi_upstream_config(upstreams: &[(&str, String)]) -> Config {
+    let mut config = Config {
+        catalog: CatalogConfig {
+            refresh_secs: 0,
+            ..CatalogConfig::default()
+        },
+        ..Config::default()
+    };
+    for (name, base_url) in upstreams {
+        config.upstreams.insert(
+            (*name).to_owned(),
+            Upstream {
+                base_url: base_url.clone(),
+                api_key: Some(format!("{name}-key")),
+                ..Upstream::default()
+            },
+        );
+    }
+    config
+}
+
+#[tokio::test]
+async fn aggregates_models_from_every_upstream_with_prefixed_ids() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                {"id": "alpha-model", "object": "model"},
+                {"id": "shared-model", "object": "model"}
+            ]
+        })))
+        .mount(&alpha)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                {"id": "beta-model", "object": "model"},
+                {"id": "shared-model", "object": "model"}
+            ]
+        })))
+        .mount(&beta)
+        .await;
+
+    let settings = multi_upstream_config(&[("alpha", alpha.uri()), ("beta", beta.uri())]);
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let ids = body["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .map(|model| model["id"].as_str().expect("id"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            "alpha/alpha-model",
+            "alpha/shared-model",
+            "beta/beta-model",
+            "beta/shared-model"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn provider_filters_replace_the_global_filters() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                {"id": "keep-one"},
+                {"id": "keep-two-drop"},
+                {"id": "other"}
+            ]
+        })))
+        .mount(&alpha)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                {"id": "beta-one"},
+                {"id": "beta-two-embedding"}
+            ]
+        })))
+        .mount(&beta)
+        .await;
+
+    let mut settings = multi_upstream_config(&[("alpha", alpha.uri()), ("beta", beta.uri())]);
+    settings.catalog.exclude = vec!["*-embedding".to_owned()];
+    settings.catalog.providers.insert(
+        "alpha".to_owned(),
+        CatalogProviderConfig {
+            include: Some(vec!["keep-*".to_owned()]),
+            exclude: Some(vec!["*-drop".to_owned()]),
+            ..CatalogProviderConfig::default()
+        },
+    );
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let ids = body["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .map(|model| model["id"].as_str().expect("id"))
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["alpha/keep-one", "beta/beta-one"]);
+}
+
+#[tokio::test]
+async fn a_disabled_provider_is_neither_fetched_nor_listed() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "alpha-model"}]
+        })))
+        .mount(&alpha)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "beta-model"}]
+        })))
+        .mount(&beta)
+        .await;
+
+    let mut settings = multi_upstream_config(&[("alpha", alpha.uri()), ("beta", beta.uri())]);
+    settings.catalog.providers.insert(
+        "beta".to_owned(),
+        CatalogProviderConfig {
+            enabled: Some(false),
+            ..CatalogProviderConfig::default()
+        },
+    );
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"][0]["id"], "alpha/alpha-model");
+    assert_eq!(body["data"].as_array().expect("data").len(), 1);
+    assert!(
+        beta.received_requests()
+            .await
+            .expect("beta requests")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn provider_models_dev_can_be_disabled_independently() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    for server in [&alpha, &beta] {
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{"id": "shared-model"}]
+            })))
+            .mount(server)
+            .await;
+    }
+
+    let dir = std::env::temp_dir().join(format!("respondi-provider-dev-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let payload = dir.join("catalog.json");
+    std::fs::write(
+        &payload,
+        serde_json::to_vec(&json!({
+            "providers": {
+                "mock": {
+                    "models": {
+                        "shared-model": {
+                            "name": "Enriched Model",
+                            "limit": {"context": 1234}
+                        }
+                    }
+                }
+            },
+            "models": {}
+        }))
+        .expect("json"),
+    )
+    .expect("write");
+
+    let mut settings = multi_upstream_config(&[("alpha", alpha.uri()), ("beta", beta.uri())]);
+    settings.catalog.models_dev = ModelsDevConfig {
+        enabled: true,
+        source: "catalog".to_owned(),
+        provider: Some("mock".to_owned()),
+        path: Some(payload.display().to_string()),
+        refresh_secs: 0,
+        ..ModelsDevConfig::default()
+    };
+    settings.catalog.providers.insert(
+        "beta".to_owned(),
+        CatalogProviderConfig {
+            models_dev: respondi_server::config::CatalogProviderModelsDev {
+                enabled: Some(false),
+                ..Default::default()
+            },
+            ..CatalogProviderConfig::default()
+        },
+    );
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let models = body["data"].as_array().expect("data");
+    let alpha_model = models
+        .iter()
+        .find(|model| model["id"] == "alpha/shared-model")
+        .expect("alpha model");
+    let beta_model = models
+        .iter()
+        .find(|model| model["id"] == "beta/shared-model")
+        .expect("beta model");
+    assert_eq!(alpha_model["display_name"], "Enriched Model");
+    assert_eq!(alpha_model["context_window"], 1234);
+    assert!(beta_model.get("display_name").is_none());
+    assert!(beta_model.get("context_window").is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pricing_and_reasoning_are_scoped_per_upstream() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    let mut settings = multi_upstream_config(&[("alpha", alpha.uri()), ("beta", beta.uri())]);
+    settings.catalog.upstream_path.clear();
+    settings.catalog.providers.insert(
+        "alpha".to_owned(),
+        CatalogProviderConfig {
+            static_models: Some(vec![StaticModel {
+                id: "shared".to_owned(),
+                reasoning_effort_levels: vec!["low".to_owned(), "high".to_owned()],
+                pricing: Some(Pricing {
+                    input: Some(1.0),
+                    output: Some(2.0),
+                    ..Pricing::default()
+                }),
+                ..StaticModel::default()
+            }]),
+            ..CatalogProviderConfig::default()
+        },
+    );
+    settings.catalog.providers.insert(
+        "beta".to_owned(),
+        CatalogProviderConfig {
+            static_models: Some(vec![StaticModel {
+                id: "shared".to_owned(),
+                reasoning_effort_levels: vec!["minimal".to_owned(), "max".to_owned()],
+                pricing: Some(Pricing {
+                    input: Some(10.0),
+                    output: Some(20.0),
+                    ..Pricing::default()
+                }),
+                ..StaticModel::default()
+            }]),
+            ..CatalogProviderConfig::default()
+        },
+    );
+
+    let state = AppState::from_config(&settings).expect("state");
+    let (status, body) = get_models(state.clone()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let models = body["data"].as_array().expect("data");
+    let alpha_model = models
+        .iter()
+        .find(|model| model["id"] == "alpha/shared")
+        .expect("alpha model");
+    let beta_model = models
+        .iter()
+        .find(|model| model["id"] == "beta/shared")
+        .expect("beta model");
+    assert_eq!(alpha_model["pricing"]["input"], 1.0);
+    assert_eq!(beta_model["pricing"]["input"], 10.0);
+    assert_eq!(alpha_model["reasoning"]["effort_levels"][0]["value"], "low");
+    assert_eq!(
+        beta_model["reasoning"]["effort_levels"][0]["value"],
+        "minimal"
+    );
+
+    assert_eq!(
+        state
+            .catalog()
+            .pricing_for("alpha", "shared")
+            .and_then(|pricing| pricing.input),
+        Some(1.0)
+    );
+    assert_eq!(
+        state
+            .catalog()
+            .pricing_for("beta", "shared")
+            .and_then(|pricing| pricing.input),
+        Some(10.0)
+    );
 }

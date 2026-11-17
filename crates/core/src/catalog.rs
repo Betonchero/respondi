@@ -39,6 +39,21 @@ impl Catalog {
     pub fn pricing(&self, id: &str) -> Option<&Pricing> {
         self.model(id).and_then(|model| model.pricing.as_ref())
     }
+
+    /// The prices for an upstream's model, preferring the qualified id.
+    ///
+    /// A raw id is only accepted when exactly one entry carries it, because a
+    /// shared native id across several upstreams has no unambiguous price.
+    pub fn pricing_for(&self, upstream: &str, model: &str) -> Option<&Pricing> {
+        let qualified = format!("{upstream}/{model}");
+        if let Some(pricing) = self.pricing(&qualified) {
+            return Some(pricing);
+        }
+
+        let mut matches = self.data.iter().filter(|entry| entry.id == model);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first.pricing.as_ref())?
+    }
 }
 
 /// Estimate a response's cost in USD from per-million-token prices.
@@ -1381,5 +1396,62 @@ mod tests {
 
         assert!(catalog.pricing("priced").is_some());
         assert!(catalog.pricing("missing").is_none());
+    }
+
+    fn priced(id: &str, input: f64) -> Model {
+        let mut model = Model::new(id, "respondi");
+        model.pricing = Some(Pricing {
+            input: Some(input),
+            output: Some(input * 2.0),
+            ..Pricing::default()
+        });
+        model
+    }
+
+    #[test]
+    fn pricing_for_prefers_the_qualified_model_id() {
+        let catalog = Catalog::new(vec![
+            priced("alpha/shared", 1.0),
+            priced("beta/shared", 2.0),
+        ]);
+
+        assert_eq!(
+            catalog
+                .pricing_for("alpha", "shared")
+                .and_then(|pricing| pricing.input),
+            Some(1.0)
+        );
+        assert_eq!(
+            catalog
+                .pricing_for("beta", "shared")
+                .and_then(|pricing| pricing.input),
+            Some(2.0)
+        );
+    }
+
+    #[test]
+    fn pricing_for_falls_back_to_an_unambiguous_raw_id() {
+        let catalog = Catalog::new(vec![priced("shared", 1.0)]);
+
+        assert_eq!(
+            catalog
+                .pricing_for("alpha", "shared")
+                .and_then(|pricing| pricing.input),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn pricing_for_rejects_an_ambiguous_raw_id() {
+        let catalog = Catalog::new(vec![priced("shared", 1.0), priced("shared", 2.0)]);
+
+        assert!(catalog.pricing_for("alpha", "shared").is_none());
+    }
+
+    #[test]
+    fn pricing_for_returns_none_for_unknown_models() {
+        let catalog = Catalog::new(vec![priced("alpha/known", 1.0)]);
+
+        assert!(catalog.pricing_for("alpha", "missing").is_none());
     }
 }

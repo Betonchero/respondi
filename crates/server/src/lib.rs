@@ -8,6 +8,7 @@ pub(crate) mod conversation;
 pub mod error;
 pub mod metrics;
 pub mod routes;
+pub(crate) mod routing;
 pub mod state;
 pub mod ws;
 

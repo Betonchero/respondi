@@ -21,14 +21,23 @@ pub(crate) fn turn(
     response: &ResponseResource,
     input: Vec<Item>,
     parent_id: Option<String>,
+    upstream: String,
+    model: String,
 ) -> StoredTurn {
     StoredTurn {
         id: response.id.clone(),
         created_at: response.created_at,
         parent_id,
+        upstream: Some(upstream),
+        model: Some(model),
         input,
         output: convert::items_from_protocol(&response.output),
     }
+}
+
+/// The upstream and native model a stored turn was served by.
+pub(crate) fn route_hint(turn: &StoredTurn) -> Option<(String, String)> {
+    Some((turn.upstream.clone()?, turn.model.clone()?))
 }
 
 /// Persist a turn when a store is configured. A failure is logged and reported

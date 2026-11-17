@@ -1,11 +1,12 @@
 //! End-to-end HTTP tests against a mock upstream.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use respondi_server::config::{Config, StoreConfig, Upstream};
+use respondi_server::config::{Config, Server, StoreConfig, Upstream};
 use respondi_server::{AppState, app};
 use respondi_store::{Store, StoreError, StoredTurn};
 use serde_json::{Value, json};
@@ -33,11 +34,14 @@ async fn post(app: axum::Router, body: Value) -> (StatusCode, Value) {
 
 fn state(base_url: String) -> AppState {
     let config = Config {
-        upstream: Upstream {
-            base_url,
-            api_key: Some("test-key".to_owned()),
-            ..Default::default()
-        },
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                base_url,
+                api_key: Some("test-key".to_owned()),
+                ..Default::default()
+            },
+        )]),
         ..Default::default()
     };
     AppState::from_config(&config).expect("state")
@@ -276,12 +280,15 @@ async fn rejects_unsupported_input_before_calling_upstream() {
 
 fn state_for(base_url: String, kind: &str) -> AppState {
     let config = Config {
-        upstream: Upstream {
-            kind: kind.to_owned(),
-            base_url,
-            api_key: Some("test-key".to_owned()),
-            ..Default::default()
-        },
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                kind: kind.to_owned(),
+                base_url,
+                api_key: Some("test-key".to_owned()),
+                ..Default::default()
+            },
+        )]),
         ..Default::default()
     };
     AppState::from_config(&config).expect("state")
@@ -337,11 +344,14 @@ async fn round_trips_anthropic_thinking_signatures() {
 
 fn state_with_store(base_url: String, dir: &TempDir) -> AppState {
     let config = Config {
-        upstream: Upstream {
-            base_url,
-            api_key: Some("test-key".to_owned()),
-            ..Default::default()
-        },
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                base_url,
+                api_key: Some("test-key".to_owned()),
+                ..Default::default()
+            },
+        )]),
         store: StoreConfig {
             backend: "redb".to_owned(),
             path: dir.path().join("respondi.db").display().to_string(),
@@ -354,14 +364,56 @@ fn state_with_store(base_url: String, dir: &TempDir) -> AppState {
 }
 
 fn chat_response(text: &str) -> Value {
+    chat_response_for("gpt-test", text)
+}
+
+fn chat_response_for(model: &str, text: &str) -> Value {
     json!({
         "id": "chatcmpl_1",
-        "model": "gpt-test",
+        "model": model,
         "choices": [{
             "message": {"role": "assistant", "content": text},
             "finish_reason": "stop"
         }]
     })
+}
+
+fn two_upstream_config(alpha: String, beta: String) -> Config {
+    Config {
+        server: Server {
+            default_model: "alpha/gpt-alpha".to_owned(),
+            ..Server::default()
+        },
+        upstreams: BTreeMap::from([
+            (
+                "alpha".to_owned(),
+                Upstream {
+                    base_url: alpha,
+                    api_key: Some("alpha-key".to_owned()),
+                    ..Upstream::default()
+                },
+            ),
+            (
+                "beta".to_owned(),
+                Upstream {
+                    base_url: beta,
+                    api_key: Some("beta-key".to_owned()),
+                    ..Upstream::default()
+                },
+            ),
+        ]),
+        ..Config::default()
+    }
+}
+
+async fn mount_chat(server: &MockServer, model: &str) {
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(chat_response_for(model, "routed response")),
+        )
+        .mount(server)
+        .await;
 }
 
 #[tokio::test]
@@ -795,4 +847,257 @@ async fn streams_openai_responses_reasoning_with_its_upstream_id() {
         text.contains("\"model\":\"gpt-test\""),
         "reasoning model provenance was not stamped in {text}"
     );
+}
+
+#[tokio::test]
+async fn routes_a_qualified_model_to_the_named_upstream() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    mount_chat(&alpha, "gpt-alpha").await;
+    mount_chat(&beta, "gpt-beta").await;
+    let state =
+        AppState::from_config(&two_upstream_config(alpha.uri(), beta.uri())).expect("state");
+
+    let (status, body) = post(
+        app(state),
+        json!({"model": "beta/gpt-beta", "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["model"], "beta/gpt-beta");
+    let provenance: Value = serde_json::from_str(
+        body["metadata"]["respondi"]
+            .as_str()
+            .expect("provenance string"),
+    )
+    .expect("provenance json");
+    assert_eq!(provenance["requested_model"], "beta/gpt-beta");
+    assert_eq!(provenance["served_model"], "gpt-beta");
+    assert_eq!(provenance["upstream"], "beta");
+
+    let alpha_requests = alpha.received_requests().await.expect("alpha requests");
+    assert!(alpha_requests.is_empty());
+    let beta_requests = beta.received_requests().await.expect("beta requests");
+    assert_eq!(beta_requests.len(), 1);
+    let upstream_body: Value = serde_json::from_slice(&beta_requests[0].body).expect("body");
+    assert_eq!(upstream_body["model"], "gpt-beta");
+}
+
+#[tokio::test]
+async fn routes_an_unprefixed_model_to_the_default_upstream() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    mount_chat(&alpha, "bare-model").await;
+    mount_chat(&beta, "gpt-beta").await;
+    let state =
+        AppState::from_config(&two_upstream_config(alpha.uri(), beta.uri())).expect("state");
+
+    let (status, body) = post(app(state), json!({"model": "bare-model", "input": "hello"})).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["model"], "alpha/bare-model");
+    assert!(
+        beta.received_requests()
+            .await
+            .expect("beta requests")
+            .is_empty()
+    );
+    let alpha_requests = alpha.received_requests().await.expect("alpha requests");
+    let upstream_body: Value = serde_json::from_slice(&alpha_requests[0].body).expect("body");
+    assert_eq!(upstream_body["model"], "bare-model");
+}
+
+#[tokio::test]
+async fn keeps_a_namespaced_model_id_intact_after_the_upstream_prefix() {
+    let server = MockServer::start().await;
+    let other = MockServer::start().await;
+    mount_chat(&server, "anthropic/claude-sonnet").await;
+    mount_chat(&other, "other-model").await;
+    let config = Config {
+        server: Server {
+            default_model: "openrouter/anthropic/claude-sonnet".to_owned(),
+            ..Server::default()
+        },
+        upstreams: BTreeMap::from([
+            (
+                "openrouter".to_owned(),
+                Upstream {
+                    base_url: server.uri(),
+                    ..Upstream::default()
+                },
+            ),
+            (
+                "other".to_owned(),
+                Upstream {
+                    base_url: other.uri(),
+                    ..Upstream::default()
+                },
+            ),
+        ]),
+        ..Config::default()
+    };
+    let state = AppState::from_config(&config).expect("state");
+
+    let (status, body) = post(
+        app(state),
+        json!({"model": "openrouter/anthropic/claude-sonnet", "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["model"], "openrouter/anthropic/claude-sonnet");
+    let requests = server.received_requests().await.expect("requests");
+    let upstream_body: Value = serde_json::from_slice(&requests[0].body).expect("body");
+    assert_eq!(upstream_body["model"], "anthropic/claude-sonnet");
+    assert!(
+        other
+            .received_requests()
+            .await
+            .expect("other requests")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn continuation_stays_on_the_parent_upstream() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    mount_chat(&alpha, "gpt-alpha").await;
+    mount_chat(&beta, "gpt-beta").await;
+    let dir = TempDir::new().expect("tempdir");
+    let mut config = two_upstream_config(alpha.uri(), beta.uri());
+    config.store = StoreConfig {
+        backend: "redb".to_owned(),
+        path: dir.path().join("respondi.db").display().to_string(),
+        retention: Duration::ZERO,
+        max_bytes: 1 << 20,
+    };
+    let state = AppState::from_config(&config).expect("state");
+
+    let (status, first) = post(
+        app(state.clone()),
+        json!({"model": "beta/gpt-beta", "store": true, "input": "remember cobalt"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let parent = first["id"].as_str().expect("id").to_owned();
+
+    let (status, second) = post(
+        app(state),
+        json!({"previous_response_id": parent, "input": "what word?"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["model"], "beta/gpt-beta");
+    assert!(
+        alpha.received_requests().await.expect("alpha").is_empty(),
+        "the continuation must not move to the default upstream"
+    );
+    let beta_requests = beta.received_requests().await.expect("beta requests");
+    assert_eq!(beta_requests.len(), 2);
+    let continued: Value = serde_json::from_slice(&beta_requests[1].body).expect("body");
+    assert_eq!(continued["model"], "gpt-beta");
+    let messages = continued["messages"].as_array().expect("messages");
+    assert_eq!(messages[0]["content"], "remember cobalt");
+    assert_eq!(messages[2]["content"], "what word?");
+}
+
+#[tokio::test]
+async fn an_explicit_prefix_overrides_the_parent_upstream_on_continuation() {
+    let alpha = MockServer::start().await;
+    let beta = MockServer::start().await;
+    mount_chat(&alpha, "gpt-alpha").await;
+    mount_chat(&beta, "gpt-beta").await;
+    let dir = TempDir::new().expect("tempdir");
+    let mut config = two_upstream_config(alpha.uri(), beta.uri());
+    config.store = StoreConfig {
+        backend: "redb".to_owned(),
+        path: dir.path().join("respondi.db").display().to_string(),
+        retention: Duration::ZERO,
+        max_bytes: 1 << 20,
+    };
+    let state = AppState::from_config(&config).expect("state");
+
+    let (status, first) = post(
+        app(state.clone()),
+        json!({"model": "beta/gpt-beta", "store": true, "input": "remember cobalt"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let parent = first["id"].as_str().expect("id").to_owned();
+
+    let (status, second) = post(
+        app(state),
+        json!({
+            "model": "alpha/gpt-alpha",
+            "previous_response_id": parent,
+            "input": "switch providers",
+        }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(second["model"], "alpha/gpt-alpha");
+    assert_eq!(
+        beta.received_requests().await.expect("beta requests").len(),
+        1
+    );
+    let alpha_requests = alpha.received_requests().await.expect("alpha requests");
+    assert_eq!(alpha_requests.len(), 1);
+    let switched: Value = serde_json::from_slice(&alpha_requests[0].body).expect("body");
+    assert_eq!(switched["model"], "gpt-alpha");
+}
+
+#[tokio::test]
+async fn prefers_the_longest_upstream_prefix() {
+    let short = MockServer::start().await;
+    let long = MockServer::start().await;
+    mount_chat(&short, "short-model").await;
+    mount_chat(&long, "anthropic/claude-sonnet").await;
+    let config = Config {
+        server: Server {
+            default_model: "open/short-model".to_owned(),
+            ..Server::default()
+        },
+        upstreams: BTreeMap::from([
+            (
+                "open".to_owned(),
+                Upstream {
+                    base_url: short.uri(),
+                    ..Upstream::default()
+                },
+            ),
+            (
+                "openrouter".to_owned(),
+                Upstream {
+                    base_url: long.uri(),
+                    ..Upstream::default()
+                },
+            ),
+        ]),
+        ..Config::default()
+    };
+    let state = AppState::from_config(&config).expect("state");
+
+    let (status, body) = post(
+        app(state),
+        json!({"model": "openrouter/anthropic/claude-sonnet", "input": "hello"}),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["model"], "openrouter/anthropic/claude-sonnet");
+    assert!(
+        short
+            .received_requests()
+            .await
+            .expect("short requests")
+            .is_empty()
+    );
+    let requests = long.received_requests().await.expect("long requests");
+    assert_eq!(requests.len(), 1);
+    let upstream_body: Value = serde_json::from_slice(&requests[0].body).expect("body");
+    assert_eq!(upstream_body["model"], "anthropic/claude-sonnet");
 }

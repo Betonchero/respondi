@@ -3,6 +3,7 @@
 //! The gateway is served on a real listener because an upgrade cannot be
 //! driven through `tower::ServiceExt::oneshot`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,12 +25,26 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct MockUpstream {
+    model: String,
     requests: Arc<Mutex<Vec<IrRequest>>>,
 }
 
+impl Default for MockUpstream {
+    fn default() -> Self {
+        Self::named("gpt-test")
+    }
+}
+
 impl MockUpstream {
+    fn named(model: &str) -> Self {
+        Self {
+            model: model.to_owned(),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
     fn requests(&self) -> Vec<IrRequest> {
         self.requests.lock().expect("requests").clone()
     }
@@ -38,13 +53,13 @@ impl MockUpstream {
 #[async_trait]
 impl Upstream for MockUpstream {
     fn default_model(&self) -> &str {
-        "gpt-test"
+        &self.model
     }
 
     async fn complete(&self, request: IrRequest) -> Result<IrResponse, UpstreamError> {
         Ok(IrResponse {
             id: None,
-            model: "gpt-test".to_owned(),
+            model: self.model.clone(),
             items: vec![Item::Message(Message {
                 role: Role::Assistant,
                 parts: vec![Part::Text(last_text(&request))],
@@ -642,4 +657,135 @@ async fn store_true_without_a_backend_is_rejected() {
     assert_eq!(error["status"], 400);
     assert_eq!(error["error"]["code"], "invalid_request");
     assert_eq!(error["error"]["param"], "store");
+}
+
+fn two_upstream_state() -> (AppState, MockUpstream, MockUpstream) {
+    let alpha = MockUpstream::named("gpt-alpha");
+    let beta = MockUpstream::named("gpt-beta");
+    let upstreams: BTreeMap<String, Arc<dyn Upstream>> = BTreeMap::from([
+        (
+            "alpha".to_owned(),
+            Arc::new(alpha.clone()) as Arc<dyn Upstream>,
+        ),
+        (
+            "beta".to_owned(),
+            Arc::new(beta.clone()) as Arc<dyn Upstream>,
+        ),
+    ]);
+    let state = AppState::with_upstreams(
+        upstreams,
+        Some(("alpha".to_owned(), "gpt-alpha".to_owned())),
+        None,
+    );
+    (state, alpha, beta)
+}
+
+#[tokio::test]
+async fn websocket_routes_a_qualified_model_and_qualifies_the_response() {
+    let (state, alpha, beta) = two_upstream_state();
+    let url = spawn(state).await;
+    let mut socket = connect(&url).await;
+
+    send(
+        &mut socket,
+        json!({"type": "response.create", "model": "beta/gpt-beta", "input": "hello"}),
+    )
+    .await;
+    let (_, terminal) = read_turn(&mut socket).await;
+
+    assert_eq!(terminal["type"], "response.completed");
+    assert_eq!(terminal["response"]["model"], "beta/gpt-beta");
+    let provenance: Value = serde_json::from_str(
+        terminal["response"]["metadata"]["respondi"]
+            .as_str()
+            .expect("provenance string"),
+    )
+    .expect("provenance json");
+    assert_eq!(provenance["requested_model"], "beta/gpt-beta");
+    assert_eq!(provenance["served_model"], "gpt-beta");
+    assert_eq!(provenance["upstream"], "beta");
+
+    assert!(alpha.requests().is_empty());
+    let requests = beta.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].model.as_deref(), Some("gpt-beta"));
+}
+
+#[tokio::test]
+async fn websocket_routes_an_unprefixed_model_to_the_default_upstream() {
+    let (state, alpha, beta) = two_upstream_state();
+    let url = spawn(state).await;
+    let mut socket = connect(&url).await;
+
+    send(
+        &mut socket,
+        json!({"type": "response.create", "model": "bare-model", "input": "hello"}),
+    )
+    .await;
+    let (_, terminal) = read_turn(&mut socket).await;
+
+    assert_eq!(terminal["response"]["model"], "alpha/bare-model");
+    assert!(beta.requests().is_empty());
+    let requests = alpha.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].model.as_deref(), Some("bare-model"));
+}
+
+#[tokio::test]
+async fn websocket_continuation_keeps_the_parent_upstream_until_a_prefix_overrides_it() {
+    let (state, alpha, beta) = two_upstream_state();
+    let url = spawn(state).await;
+    let mut socket = connect(&url).await;
+
+    send(
+        &mut socket,
+        json!({
+            "type": "response.create",
+            "model": "beta/gpt-beta",
+            "store": false,
+            "input": "remember cobalt"
+        }),
+    )
+    .await;
+    let (_, first) = read_turn(&mut socket).await;
+    let parent = first["response"]["id"].as_str().expect("id").to_owned();
+
+    send(
+        &mut socket,
+        json!({
+            "type": "response.create",
+            "store": false,
+            "previous_response_id": parent.clone(),
+            "input": "what word?"
+        }),
+    )
+    .await;
+    let (_, second) = read_turn(&mut socket).await;
+
+    assert_eq!(second["type"], "response.completed");
+    assert_eq!(second["response"]["model"], "beta/gpt-beta");
+    assert!(alpha.requests().is_empty());
+    let beta_requests = beta.requests();
+    assert_eq!(beta_requests.len(), 2);
+    assert_eq!(beta_requests[1].model.as_deref(), Some("gpt-beta"));
+
+    send(
+        &mut socket,
+        json!({
+            "type": "response.create",
+            "model": "alpha/gpt-alpha",
+            "store": false,
+            "previous_response_id": parent,
+            "input": "switch providers"
+        }),
+    )
+    .await;
+    let (_, third) = read_turn(&mut socket).await;
+
+    assert_eq!(third["type"], "response.completed");
+    assert_eq!(third["response"]["model"], "alpha/gpt-alpha");
+    assert_eq!(beta.requests().len(), 2);
+    let alpha_requests = alpha.requests();
+    assert_eq!(alpha_requests.len(), 1);
+    assert_eq!(alpha_requests[0].model.as_deref(), Some("gpt-alpha"));
 }

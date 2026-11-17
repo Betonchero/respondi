@@ -17,9 +17,9 @@ pub struct Config {
     /// HTTP server settings.
     #[serde(default)]
     pub server: Server,
-    /// Upstream provider settings.
+    /// Named upstream providers, keyed by the prefix clients use in model ids.
     #[serde(default)]
-    pub upstream: Upstream,
+    pub upstreams: BTreeMap<String, Upstream>,
     /// Logging settings.
     #[serde(default)]
     pub logging: Logging,
@@ -40,6 +40,9 @@ pub struct Server {
     /// Optional client key. When set, clients must send it as a bearer token.
     #[serde(default)]
     pub api_key: Option<String>,
+    /// The model used when a request omits one, as `<upstream>/<model>`.
+    #[serde(default)]
+    pub default_model: String,
     /// The largest accepted request body, in bytes.
     #[serde(default = "default_max_body_bytes")]
     pub max_body_bytes: usize,
@@ -56,6 +59,7 @@ impl Default for Server {
         Self {
             bind: default_bind(),
             api_key: None,
+            default_model: String::new(),
             max_body_bytes: default_max_body_bytes(),
             max_concurrent_requests: default_max_concurrent_requests(),
             websocket_connection_limit_secs: default_websocket_connection_limit_secs(),
@@ -92,9 +96,6 @@ pub struct Upstream {
     /// The provider API key, or `env:NAME`.
     #[serde(default)]
     pub api_key: Option<String>,
-    /// The model used when a request omits one.
-    #[serde(default = "default_model")]
-    pub default_model: String,
     /// The total upstream request timeout, in seconds.
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -135,7 +136,6 @@ impl Default for Upstream {
             kind: default_kind(),
             base_url: default_base_url(),
             api_key: None,
-            default_model: default_model(),
             timeout_secs: default_timeout_secs(),
             connect_timeout_secs: default_connect_timeout_secs(),
             retry_attempts: default_retry_attempts(),
@@ -177,10 +177,6 @@ fn default_base_url() -> String {
     "https://api.openai.com/v1".to_owned()
 }
 
-fn default_model() -> String {
-    "gpt-4o-mini".to_owned()
-}
-
 fn default_timeout_secs() -> u64 {
     120
 }
@@ -207,7 +203,8 @@ pub struct CatalogConfig {
     pub refresh_secs: u64,
     /// The upstream model-list timeout, in seconds.
     pub fetch_timeout_secs: u64,
-    /// Path appended to `upstream.base_url` for discovery. Empty disables it.
+    /// Path appended to each `upstreams.*.base_url` for discovery. Empty
+    /// disables it.
     pub upstream_path: String,
     /// Model ids to include, as glob patterns. Empty includes all.
     pub include: Vec<String>,
@@ -215,7 +212,8 @@ pub struct CatalogConfig {
     pub exclude: Vec<String>,
     /// Directory for cached source payloads. Empty disables the disk cache.
     pub cache_dir: String,
-    /// Directory for catalog jq scripts. Falls back to `upstream.scripts_dir`.
+    /// Directory for catalog jq scripts. Falls back to each upstream's
+    /// `scripts_dir`.
     pub scripts_dir: String,
     /// The fallback `owned_by` when the upstream does not provide one.
     pub owned_by: String,
@@ -225,6 +223,8 @@ pub struct CatalogConfig {
     pub transforms: Vec<Transform>,
     /// Optional models.dev enrichment.
     pub models_dev: ModelsDevConfig,
+    /// Per-upstream overrides, keyed by the configured upstream name.
+    pub providers: BTreeMap<String, CatalogProviderConfig>,
 }
 
 impl Default for CatalogConfig {
@@ -242,8 +242,39 @@ impl Default for CatalogConfig {
             static_models: Vec::new(),
             transforms: Vec::new(),
             models_dev: ModelsDevConfig::default(),
+            providers: BTreeMap::new(),
         }
     }
+}
+
+/// Per-upstream catalog overrides.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CatalogProviderConfig {
+    /// Whether this upstream contributes models to the catalog.
+    pub enabled: Option<bool>,
+    /// Model ids to include, overriding `catalog.include` when set.
+    pub include: Option<Vec<String>>,
+    /// Model ids to exclude, overriding `catalog.exclude` when set.
+    pub exclude: Option<Vec<String>>,
+    /// Manually configured models, replacing `catalog.static_models` when set.
+    pub static_models: Option<Vec<StaticModel>>,
+    /// jq transforms, replacing `catalog.transforms` when set.
+    pub transforms: Option<Vec<Transform>>,
+    /// models.dev overrides for this upstream.
+    pub models_dev: CatalogProviderModelsDev,
+}
+
+/// Per-upstream models.dev overrides.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CatalogProviderModelsDev {
+    /// Whether models.dev enrichment applies to this upstream.
+    pub enabled: Option<bool>,
+    /// The models.dev provider block used for this upstream.
+    pub provider: Option<String>,
+    /// `fill` or `override`, overriding `catalog.models_dev.mode` when set.
+    pub mode: Option<String>,
 }
 
 /// Optional models.dev enrichment for the model catalog.
@@ -430,12 +461,13 @@ pub enum ConfigError {
 
 /// Load configuration from `path`, or defaults when it is `None`.
 ///
-/// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_SCRIPTS_DIR` overrides
-/// `upstream.scripts_dir`; `RESPONDI_CATALOG_CACHE_DIR` overrides
-/// `catalog.cache_dir`; `RESPONDI_STORE_BACKEND`, `RESPONDI_STORE_PATH`,
-/// `RESPONDI_STORE_RETENTION`, and `RESPONDI_STORE_MAX_BYTES` override the
-/// `[store]` block; `RUST_LOG` overrides `logging.level`. Secrets written
-/// as `env:NAME` are read from the environment.
+/// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_DEFAULT_MODEL` overrides
+/// `server.default_model`; `RESPONDI_SCRIPTS_DIR` overrides every upstream's
+/// `scripts_dir`; `RESPONDI_CATALOG_CACHE_DIR` overrides `catalog.cache_dir`;
+/// `RESPONDI_STORE_BACKEND`, `RESPONDI_STORE_PATH`, `RESPONDI_STORE_RETENTION`,
+/// and `RESPONDI_STORE_MAX_BYTES` override the `[store]` block; `RUST_LOG`
+/// overrides `logging.level`. Secrets written as `env:NAME` are read from the
+/// environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
         Some(path) => {
@@ -456,10 +488,17 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     {
         config.server.bind = bind;
     }
+    if let Ok(default_model) = std::env::var("RESPONDI_DEFAULT_MODEL")
+        && !default_model.is_empty()
+    {
+        config.server.default_model = default_model;
+    }
     if let Ok(dir) = std::env::var("RESPONDI_SCRIPTS_DIR")
         && !dir.is_empty()
     {
-        config.upstream.scripts_dir = dir;
+        for upstream in config.upstreams.values_mut() {
+            upstream.scripts_dir = dir.clone();
+        }
     }
     if let Ok(dir) = std::env::var("RESPONDI_CATALOG_CACHE_DIR")
         && !dir.is_empty()
@@ -502,16 +541,74 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
                 })?;
     }
 
-    config.store.validate()?;
+    config.validate()?;
     config.resolve_secrets()?;
 
     Ok(config)
 }
 
 impl Config {
+    /// Validate names, the default model reference, and the store settings.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.upstreams.is_empty() {
+            return Err(ConfigError::Invalid {
+                field: "upstreams".to_owned(),
+                message: "at least one upstream is required".to_owned(),
+            });
+        }
+        for name in self.upstreams.keys() {
+            if name.is_empty() {
+                return Err(ConfigError::Invalid {
+                    field: "upstreams".to_owned(),
+                    message: "upstream names may not be empty".to_owned(),
+                });
+            }
+            if name.contains('/') || name.chars().any(char::is_whitespace) {
+                return Err(ConfigError::Invalid {
+                    field: format!("upstreams.{name}"),
+                    message: "upstream names may not contain '/' or whitespace".to_owned(),
+                });
+            }
+            if name == "." || name == ".." {
+                return Err(ConfigError::Invalid {
+                    field: format!("upstreams.{name}"),
+                    message: "upstream names may not be '.' or '..'".to_owned(),
+                });
+            }
+        }
+        if !self.server.default_model.is_empty() {
+            match crate::routing::split_model(
+                &self.server.default_model,
+                self.upstreams.keys().map(String::as_str),
+            ) {
+                Some(qualified) if !qualified.model.is_empty() => {}
+                _ => {
+                    return Err(ConfigError::Invalid {
+                        field: "server.default_model".to_owned(),
+                        message: format!(
+                            "{:?} must start with a configured upstream name and a '/'",
+                            self.server.default_model
+                        ),
+                    });
+                }
+            }
+        }
+        for name in self.catalog.providers.keys() {
+            if !self.upstreams.contains_key(name) {
+                return Err(ConfigError::Invalid {
+                    field: format!("catalog.providers.{name}"),
+                    message: "there is no upstream with this name".to_owned(),
+                });
+            }
+        }
+        self.store.validate()
+    }
+
     fn resolve_secrets(&mut self) -> Result<(), ConfigError> {
         self.server.api_key = resolve_optional_secret(self.server.api_key.take())?;
-        self.upstream.api_key = resolve_optional_secret(self.upstream.api_key.take())?;
+        for upstream in self.upstreams.values_mut() {
+            upstream.api_key = resolve_optional_secret(upstream.api_key.take())?;
+        }
         Ok(())
     }
 }
@@ -535,15 +632,10 @@ mod tests {
     fn defaults_are_loopback() {
         let config = Config::default();
         assert_eq!(config.server.bind, "127.0.0.1:8080");
+        assert_eq!(config.server.default_model, "");
+        assert!(config.upstreams.is_empty());
         assert_eq!(config.server.max_concurrent_requests, 64);
         assert_eq!(config.server.websocket_connection_limit_secs, 3600);
-        assert_eq!(config.upstream.kind, "openai-chat");
-        assert_eq!(config.upstream.default_model, "gpt-4o-mini");
-        assert_eq!(config.upstream.connect_timeout_secs, 10);
-        assert_eq!(config.upstream.retry_attempts, 2);
-        assert_eq!(config.upstream.retry_backoff_ms, 250);
-        assert_eq!(config.upstream.anthropic_version, "2023-06-01");
-        assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Auto);
         assert_eq!(config.logging.level, "info");
         assert_eq!(config.logging.format, "text");
         assert_eq!(config.store.backend, "off");
@@ -552,6 +644,71 @@ mod tests {
             Duration::from_secs(7 * 24 * 60 * 60)
         );
         assert_eq!(config.store.max_bytes, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn upstream_defaults_are_used_per_provider() {
+        let config: Config = toml::from_str(
+            r#"
+            [server]
+            default_model = "openai/gpt-4o-mini"
+
+            [upstreams.openai]
+            "#,
+        )
+        .expect("config");
+        config.validate().expect("valid");
+        let upstream = &config.upstreams["openai"];
+        assert_eq!(upstream.kind, "openai-chat");
+        assert_eq!(upstream.connect_timeout_secs, 10);
+        assert_eq!(upstream.retry_attempts, 2);
+        assert_eq!(upstream.retry_backoff_ms, 250);
+        assert_eq!(upstream.anthropic_version, "2023-06-01");
+        assert_eq!(upstream.anthropic_cache_control, CacheControl::Auto);
+    }
+
+    #[test]
+    fn validates_upstream_names_and_the_default_model_prefix() {
+        let config: Config = toml::from_str(
+            r#"
+            [server]
+            default_model = "missing/gpt"
+
+            [upstreams."bad/name"]
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field.starts_with("upstreams.")
+        ));
+
+        let config: Config = toml::from_str(
+            r#"
+            [server]
+            default_model = "missing/gpt"
+
+            [upstreams.openai]
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "server.default_model"
+        ));
+
+        let config: Config = toml::from_str(
+            r#"
+            [upstreams.openai]
+
+            [catalog.providers.missing]
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "catalog.providers.missing"
+        ));
     }
 
     #[test]
@@ -606,15 +763,18 @@ mod tests {
     fn anthropic_version_and_cache_control_are_configurable() {
         let config: Config = toml::from_str(
             r#"
-            [upstream]
+            [upstreams.claude]
             kind = "anthropic-messages"
             anthropic_version = "2026-10-21"
             anthropic_cache_control = "off"
             "#,
         )
         .expect("config");
-        assert_eq!(config.upstream.anthropic_version, "2026-10-21");
-        assert_eq!(config.upstream.anthropic_cache_control, CacheControl::Off);
+        assert_eq!(config.upstreams["claude"].anthropic_version, "2026-10-21");
+        assert_eq!(
+            config.upstreams["claude"].anthropic_cache_control,
+            CacheControl::Off
+        );
     }
 
     #[test]
@@ -637,7 +797,7 @@ mod tests {
             bind = "0.0.0.0:9000"
             future = true
 
-            [upstream]
+            [upstreams.openai]
             kind = "openai-chat"
             "#,
         )
@@ -649,9 +809,19 @@ mod tests {
     fn secrets_are_resolved_from_the_environment() {
         let expected = std::env::var("PATH").expect("PATH is set in the test environment");
         let mut config = Config::default();
-        config.upstream.api_key = Some("env:PATH".to_owned());
+        config
+            .upstreams
+            .insert("openai".to_owned(), Upstream::default());
+        config
+            .upstreams
+            .get_mut("openai")
+            .expect("upstream")
+            .api_key = Some("env:PATH".to_owned());
         config.resolve_secrets().expect("resolve");
-        assert_eq!(config.upstream.api_key.as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            config.upstreams["openai"].api_key.as_deref(),
+            Some(expected.as_str())
+        );
     }
 
     #[test]
@@ -668,27 +838,28 @@ mod tests {
     fn parses_provider_and_model_request_transforms() {
         let config: Config = toml::from_str(
             r#"
-            [upstream]
+            [upstreams.openai]
             kind = "openai-chat"
             scripts_dir = "scripts"
 
-            [[upstream.request_transforms]]
+            [[upstreams.openai.request_transforms]]
             id = "effort"
             script = '.reasoning_effort = "max"'
 
-            [[upstream.request_transforms]]
+            [[upstreams.openai.request_transforms]]
             id = "thinking"
             path = "thinking.jq"
 
-            [[upstream.models."deepseek-flash".request_transforms]]
+            [[upstreams.openai.models."deepseek-flash".request_transforms]]
             id = "effort"
             script = '.reasoning_effort = "high"'
             "#,
         )
         .expect("config");
 
-        assert_eq!(config.upstream.scripts_dir, "scripts");
-        let provider = &config.upstream.request_transforms.request_transforms;
+        let upstream = &config.upstreams["openai"];
+        assert_eq!(upstream.scripts_dir, "scripts");
+        let provider = &upstream.request_transforms.request_transforms;
         assert_eq!(provider.len(), 2);
         assert_eq!(provider[0].id, "effort");
         assert_eq!(
@@ -698,8 +869,7 @@ mod tests {
         assert_eq!(provider[1].id, "thinking");
         assert_eq!(provider[1].path.as_deref(), Some("thinking.jq"));
 
-        let model = config
-            .upstream
+        let model = config.upstreams["openai"]
             .request_transforms
             .models
             .get("deepseek-flash")
@@ -783,14 +953,14 @@ mod tests {
     fn duplicate_transform_ids_are_rejected_at_startup() {
         let config: Config = toml::from_str(
             r#"
-            [upstream]
+            [upstreams.openai]
             kind = "openai-chat"
 
-            [[upstream.request_transforms]]
+            [[upstreams.openai.request_transforms]]
             id = "same"
             script = "."
 
-            [[upstream.request_transforms]]
+            [[upstreams.openai.request_transforms]]
             id = "same"
             script = "."
             "#,
@@ -798,7 +968,7 @@ mod tests {
         .expect("config");
 
         let error = respondi_core::Transforms::compile(
-            &config.upstream.request_transforms,
+            &config.upstreams["openai"].request_transforms,
             std::path::Path::new(""),
         )
         .expect_err("duplicate ids");

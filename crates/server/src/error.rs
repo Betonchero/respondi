@@ -7,6 +7,15 @@ use respondi_core::UpstreamError;
 use respondi_protocol::{ProtocolError, WebSocketErrorEvent};
 use serde_json::{Value, json};
 
+/// A copy of the error carried by a response for the dashboard log.
+#[derive(Debug, Clone)]
+pub struct ApiErrorInfo {
+    /// The machine-readable error code.
+    pub code: String,
+    /// The human-readable error message.
+    pub message: String,
+}
+
 /// An error returned to a client in the OpenResponses error envelope.
 #[derive(Debug, Clone)]
 pub struct ApiError {
@@ -171,6 +180,10 @@ impl From<UpstreamError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let info = ApiErrorInfo {
+            code: self.code.clone(),
+            message: self.message.clone(),
+        };
         let error: Value = json!({
             "error": {
                 "type": self.type_,
@@ -179,6 +192,8 @@ impl IntoResponse for ApiError {
                 "param": self.param,
             }
         });
-        (self.status, Json(error)).into_response()
+        let mut response = (self.status, Json(error)).into_response();
+        response.extensions_mut().insert(info);
+        response
     }
 }

@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 axum.workspace = true
+bytes.workspace = true
 futures-util.workspace = true
 glob.workspace = true
 humantime.workspace = true

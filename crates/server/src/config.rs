@@ -83,6 +83,14 @@ fn default_websocket_connection_limit_secs() -> u64 {
     3600
 }
 
+fn is_loopback_bind(bind: &str) -> bool {
+    if let Ok(address) = bind.parse::<std::net::SocketAddr>() {
+        return address.ip().is_loopback();
+    }
+    let host = bind.rsplit_once(':').map(|(host, _)| host).unwrap_or(bind);
+    matches!(host, "localhost" | "[::1]")
+}
+
 /// Upstream provider settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Upstream {
@@ -461,9 +469,10 @@ pub enum ConfigError {
 
 /// Load configuration from `path`, or defaults when it is `None`.
 ///
-/// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_DEFAULT_MODEL` overrides
-/// `server.default_model`; `RESPONDI_SCRIPTS_DIR` overrides every upstream's
-/// `scripts_dir`; `RESPONDI_CATALOG_CACHE_DIR` overrides `catalog.cache_dir`;
+/// `RESPONDI_BIND` overrides `server.bind`; `RESPONDI_API_KEY` overrides
+/// `server.api_key`; `RESPONDI_DEFAULT_MODEL` overrides `server.default_model`;
+/// `RESPONDI_SCRIPTS_DIR` overrides every upstream's `scripts_dir`;
+/// `RESPONDI_CATALOG_CACHE_DIR` overrides `catalog.cache_dir`;
 /// `RESPONDI_STORE_BACKEND`, `RESPONDI_STORE_PATH`, `RESPONDI_STORE_RETENTION`,
 /// and `RESPONDI_STORE_MAX_BYTES` override the `[store]` block; `RUST_LOG`
 /// overrides `logging.level`. Secrets written as `env:NAME` are read from the
@@ -487,6 +496,11 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         && !bind.is_empty()
     {
         config.server.bind = bind;
+    }
+    if let Ok(api_key) = std::env::var("RESPONDI_API_KEY")
+        && !api_key.is_empty()
+    {
+        config.server.api_key = Some(api_key);
     }
     if let Ok(default_model) = std::env::var("RESPONDI_DEFAULT_MODEL")
         && !default_model.is_empty()
@@ -600,6 +614,13 @@ impl Config {
                     message: "there is no upstream with this name".to_owned(),
                 });
             }
+        }
+        if self.server.api_key.is_none() && !is_loopback_bind(&self.server.bind) {
+            return Err(ConfigError::Invalid {
+                field: "server.api_key".to_owned(),
+                message: "an API key is required when the gateway binds to a non-loopback address"
+                    .to_owned(),
+            });
         }
         self.store.validate()
     }

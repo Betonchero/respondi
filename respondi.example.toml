@@ -2,6 +2,7 @@
 #
 # Copy to `respondi.toml` and edit. Environment variables override the file:
 #   RESPONDI_BIND              -> server.bind
+#   RESPONDI_API_KEY           -> server.api_key
 #   RESPONDI_DEFAULT_MODEL     -> server.default_model
 #   RESPONDI_SCRIPTS_DIR       -> every upstreams.*.scripts_dir
 #   RESPONDI_CATALOG_CACHE_DIR -> catalog.cache_dir

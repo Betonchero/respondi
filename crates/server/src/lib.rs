@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod routes;
 pub(crate) mod routing;
 pub mod state;
+pub mod ui;
 pub mod ws;
 
 use axum::Router;

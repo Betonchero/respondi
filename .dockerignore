@@ -4,3 +4,5 @@ target
 *.md
 !README.md
 respondi.toml
+ui/node_modules
+ui/dist

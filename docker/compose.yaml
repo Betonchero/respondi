@@ -14,6 +14,7 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       RESPONDI_BIND: "0.0.0.0:8080"
+      RESPONDI_API_KEY: "${RESPONDI_API_KEY:?set RESPONDI_API_KEY}"
       RESPONDI_STORE_BACKEND: "redb"
       RESPONDI_STORE_PATH: "/data/respondi.db"
       RUST_LOG: "info"

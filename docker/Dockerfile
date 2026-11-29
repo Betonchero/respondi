@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1.7
 
+# Build the dashboard first. The Rust build embeds ui/dist into the binary.
+FROM node:22-slim AS ui
+
+WORKDIR /src
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui ./
+RUN npm run build
+
 # Build a static musl binary so the final image needs no libc.
 FROM rust:1-slim-bookworm AS builder
 
@@ -12,6 +21,7 @@ RUN apt-get update \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY --from=ui /src/dist ./ui/dist
 
 RUN mkdir -p /data
 

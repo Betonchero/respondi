@@ -1,6 +1,11 @@
 [advisories]
 version = 2
 yanked = "warn"
+ignore = [
+    # humantime only parses store.retention durations; the advisory is the
+    # unmaintained chain through chrono, and there is no safe upgrade yet.
+    "RUSTSEC-2026-0542",
+]
 
 [licenses]
 version = 2

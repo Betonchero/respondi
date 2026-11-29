@@ -3,3 +3,6 @@
 *.swp
 .env
 respondi.toml
+ui/node_modules
+ui/dist
+.impeccable/review

@@ -148,6 +148,23 @@ rejects `background`, `allowed_tools`, item references, video, and file URLs.
 accepted by the front door but are not represented in the IR, so they are not
 forwarded.
 
+## Dashboard
+
+The binary serves an embedded operator dashboard at `/ui/`. It shows live
+traffic, routing, the model catalog, store state, and redacted configuration.
+It is read-only and never retains request or response bodies, headers, or
+secrets.
+
+- Static assets are public. `/ui/api/*` requires `server.api_key` when one is
+  configured; the dashboard asks for it once and keeps it in `localStorage`.
+- A non-loopback `server.bind` without `server.api_key` is refused at startup.
+- `make ui` builds the frontend with Node and esbuild. `make build` and the
+  Docker image do it automatically; a cargo-only build embeds a fallback page
+  until `ui/dist` exists.
+- `/v1/*` and `/healthz` are unchanged.
+
+Open `http://127.0.0.1:8080/ui/`.
+
 ## Configuration
 
 Configuration is TOML, read from `respondi.toml` in the working directory by
@@ -156,6 +173,7 @@ default. Environment variables override the file:
 | Variable | Overrides |
 |---|---|
 | `RESPONDI_BIND` | `server.bind` |
+| `RESPONDI_API_KEY` | `server.api_key` |
 | `RESPONDI_DEFAULT_MODEL` | `server.default_model` |
 | `RESPONDI_SCRIPTS_DIR` | every `upstreams.*.scripts_dir` |
 | `RESPONDI_CATALOG_CACHE_DIR` | `catalog.cache_dir` |
@@ -580,10 +598,14 @@ with a read-only root filesystem and no capabilities:
 
 ```sh
 docker build -f docker/Dockerfile -t respondi:local .
-docker run --rm -p 127.0.0.1:8080:8080 \
+RESPONDI_API_KEY=... docker run --rm -p 127.0.0.1:8080:8080 \
   --read-only --cap-drop=ALL --security-opt no-new-privileges \
+  -e RESPONDI_API_KEY \
   respondi:local
 ```
+
+The container binds `0.0.0.0`, so it refuses to start without
+`RESPONDI_API_KEY` (or `server.api_key` in the mounted config).
 
 The image includes a `HEALTHCHECK` that runs `respondi healthcheck`, so no
 shell or `curl` is needed inside the container. Override the probe target with
@@ -605,7 +627,7 @@ docker buildx build \
 Compose runs the same image with the hardened defaults:
 
 ```sh
-OPENAI_API_KEY=... docker compose -f docker/compose.yaml up --build
+OPENAI_API_KEY=... RESPONDI_API_KEY=... docker compose -f docker/compose.yaml up --build
 ```
 
 The compose file enables the response store and mounts the `respondi-data`

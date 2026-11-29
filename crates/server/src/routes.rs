@@ -5,7 +5,7 @@ use std::time::Instant;
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, Request, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -17,9 +17,10 @@ use serde_json::{Value, json};
 use tracing::Instrument;
 
 use crate::conversation;
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiErrorInfo};
 use crate::routing::{Provenance, response_mut};
 use crate::state::AppState;
+use crate::ui::{ActivityUpdate, RequestId};
 
 /// Build the route table.
 pub fn router(state: AppState) -> Router {
@@ -38,6 +39,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .merge(responses)
+        .merge(crate::ui::router(state.clone()))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             with_request_context,
@@ -59,6 +61,7 @@ async fn compact_response() -> ApiError {
 
 async fn create_response(
     State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
@@ -113,6 +116,16 @@ async fn create_response(
     let requested_display = requested_model
         .clone()
         .unwrap_or_else(|| route.qualified_model.clone());
+    let activity_id = request_id.0.clone();
+    state.ui().annotate(
+        &activity_id,
+        ActivityUpdate {
+            model: Some(requested_display.clone()),
+            upstream: Some(route.name.clone()),
+            stream: request.stream,
+            ..ActivityUpdate::default()
+        },
+    );
 
     let mut upstream_request = request.clone();
     upstream_request.model = Some(route.model.clone());
@@ -142,6 +155,8 @@ async fn create_response(
         let pricing = state.catalog().pricing_for(&route.name, &route.model);
         let store = state.store().cloned();
         let parent_id = parent_id.clone();
+        let ui = state.ui().clone();
+        let activity_id = activity_id.clone();
         let frames = assemble::assemble(
             events,
             id,
@@ -157,6 +172,8 @@ async fn create_response(
             let parent_id = parent_id.clone();
             let route = route.clone();
             let requested_display = requested_display.clone();
+            let ui = ui.clone();
+            let activity_id = activity_id.clone();
             async move {
                 if let Some(response) = response_mut(&mut event) {
                     let served = if response.model.is_empty() {
@@ -188,6 +205,7 @@ async fn create_response(
                 } else if let StreamingEvent::ResponseFailed { response, .. } = &mut event {
                     response.store = false;
                 }
+                crate::ui::record_terminal(&ui, &activity_id, &event);
                 event
             }
         })
@@ -244,6 +262,7 @@ async fn create_response(
         );
         resource.store = conversation::persist(state.store(), turn).await;
     }
+    crate::ui::record_response(state.ui(), &activity_id, &resource);
 
     Ok(Json::<ResponseResource>(resource).into_response())
 }
@@ -286,7 +305,7 @@ async fn require_auth(
 
 async fn with_request_context(
     State(state): State<AppState>,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: Next,
 ) -> Response {
     let started = Instant::now();
@@ -300,6 +319,17 @@ async fn with_request_context(
 
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
+    let is_upgrade = request
+        .headers()
+        .get(header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    let is_activity = path.starts_with("/v1/responses") && !is_upgrade;
+    if is_activity {
+        state.ui().begin(&id, method.as_str(), &path);
+    }
+    request.extensions_mut().insert(RequestId(id.clone()));
+
     let span = tracing::info_span!(
         "http_request",
         request_id = %id,
@@ -311,6 +341,19 @@ async fn with_request_context(
     let elapsed = started.elapsed();
     let status = response.status();
     state.metrics().record_request(status.as_u16(), elapsed);
+
+    if is_activity {
+        if let Some(info) = response.extensions().get::<ApiErrorInfo>() {
+            state.ui().annotate(
+                &id,
+                ActivityUpdate {
+                    error: crate::ui::error_message(Some(info)),
+                    ..ActivityUpdate::default()
+                },
+            );
+        }
+        state.ui().finish(&id, status.as_u16(), elapsed);
+    }
 
     tracing::info!(
         parent: &span,

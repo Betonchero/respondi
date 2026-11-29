@@ -1,0 +1,273 @@
+import { icon } from '../icons.js';
+import { compact, escapeHtml, number } from '../format.js';
+import { store, subscribe } from '../store.js';
+import { pageHead } from '../components/shell.js';
+import { openDrawer } from '../components/drawer.js';
+
+export function renderModels(container) {
+  container.innerHTML = `
+    ${pageHead({
+      title: 'Models',
+      actions: `<span class="chip chip--copper" id="model-count">—</span>`,
+    })}
+    <div class="toolbar">
+      <div class="search">
+        ${icon('search')}
+        <input class="input" id="q" type="search" placeholder="Search model, vendor, capability" autocomplete="off" spellcheck="false" aria-label="Search models" />
+      </div>
+      <div class="field">
+        <label for="upstream">Port</label>
+        <select class="select" id="upstream"><option value="all">all</option></select>
+      </div>
+    </div>
+    <section class="panel">
+      <div class="panel__head">
+        <h2 class="panel__title">Catalog</h2>
+        <span class="panel__meta" id="count">—</span>
+      </div>
+      <div class="table-wrap" id="rows"></div>
+    </section>
+  `;
+
+  const els = {
+    query: container.querySelector('#q'),
+    upstream: container.querySelector('#upstream'),
+    count: container.querySelector('#count'),
+    modelCount: container.querySelector('#model-count'),
+    rows: container.querySelector('#rows'),
+  };
+
+  let query = '';
+  let upstream = 'all';
+
+  function render() {
+    const models = store.models?.catalog?.data || [];
+    const names = new Set((store.providers || []).map((provider) => provider.name));
+    const enabled = store.overview?.catalog_enabled !== false;
+
+    syncUpstreams(models, names);
+    els.modelCount.textContent = `${number(models.length)} models`;
+
+    const filtered = models.filter((model) => {
+      const port = upstreamOf(model.id, names);
+      if (upstream !== 'all' && port !== upstream) return false;
+      if (!query) return true;
+      const haystack = [
+        model.id,
+        model.display_name || '',
+        model.producer || '',
+        model.owned_by || '',
+        capabilityWords(model),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+
+    els.count.textContent = `${number(filtered.length)} of ${number(models.length)}`;
+
+    if (models.length === 0) {
+      els.rows.innerHTML = enabled
+        ? `<div class="empty">
+             <p class="empty__title">No models discovered</p>
+             <p class="empty__copy">The gateway refreshes discovery on startup and on its interval. Check an upstream's <code>catalog</code> settings or add static models.</p>
+           </div>`
+        : `<div class="empty">
+             <p class="empty__title">The catalog is off</p>
+             <p class="empty__copy">Set <code>catalog.enabled = true</code> and configure discovery, or add static models, to list them here. The rest of the dashboard still works.</p>
+           </div>`;
+      return;
+    }
+
+    if (filtered.length === 0) {
+      els.rows.innerHTML = `<div class="empty">
+        <p class="empty__title">No models match</p>
+        <p class="empty__copy">Clear the search or pick another port.</p>
+        <p><button class="btn" type="button" data-clear>Clear filters</button></p>
+      </div>`;
+      return;
+    }
+
+    els.rows.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th>Port</th>
+            <th class="num hide-sm">Context</th>
+            <th class="num hide-sm">Max out</th>
+            <th class="hide-sm">Capabilities</th>
+            <th class="hide-sm">Reasoning</th>
+            <th class="num">Input</th>
+            <th class="num">Output</th>
+            <th class="num hide-sm">Cache</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered
+            .map((model) => {
+              const port = upstreamOf(model.id, names);
+              return modelRow(model, port, names);
+            })
+            .join('')}
+        </tbody>
+      </table>`;
+  }
+
+  function syncUpstreams(models, names) {
+    const ports = new Set(names);
+    for (const model of models) {
+      const port = upstreamOf(model.id, names);
+      if (port) ports.add(port);
+    }
+    const sorted = [...ports].sort((left, right) => left.localeCompare(right));
+    const signature = sorted.join('\u0000');
+    if (els.upstream.dataset.signature === signature) return;
+    els.upstream.dataset.signature = signature;
+    els.upstream.innerHTML = ['all', ...sorted]
+      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      .join('');
+    if (!sorted.includes(upstream)) upstream = 'all';
+    els.upstream.value = upstream;
+  }
+
+  function openFromRow(event) {
+    const row = event.target.closest('tr[data-model-id]');
+    if (!row) return;
+    const models = store.models?.catalog?.data || [];
+    const model = models.find((entry) => entry.id === row.dataset.modelId);
+    if (model) openModel(model);
+  }
+
+  els.query.addEventListener('input', () => {
+    query = els.query.value.trim().toLowerCase();
+    render();
+  });
+
+  els.upstream.addEventListener('change', () => {
+    upstream = els.upstream.value;
+    render();
+  });
+
+  els.rows.addEventListener('click', (event) => {
+    if (event.target.closest('[data-clear]')) {
+      query = '';
+      upstream = 'all';
+      els.query.value = '';
+      els.upstream.value = 'all';
+      render();
+      els.query.focus();
+      return;
+    }
+    openFromRow(event);
+  });
+
+  els.rows.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!event.target.closest('tr[data-model-id]')) return;
+    event.preventDefault();
+    openFromRow(event);
+  });
+
+  render();
+
+  const unsubscribe = subscribe(render);
+  return () => unsubscribe();
+}
+
+function modelRow(model, port, names) {
+  const name = model.display_name || nameOf(model.id, names);
+  const capabilities = capabilityMarkup(model);
+  return `
+    <tr class="row" tabindex="0" data-model-id="${escapeHtml(model.id)}">
+      <td>
+        <div class="truncate">${escapeHtml(name)}</div>
+        <div class="cell-sub mono">${escapeHtml(model.id)}</div>
+      </td>
+      <td>${port ? `<span class="chip chip--quiet">${escapeHtml(port)}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="num hide-sm">${model.context_window ? compact(model.context_window) : '—'}</td>
+      <td class="num hide-sm">${model.max_output_tokens ? compact(model.max_output_tokens) : '—'}</td>
+      <td class="hide-sm">${capabilities}</td>
+      <td class="hide-sm">${reasoningMarkup(model)}</td>
+      <td class="num">${priceCell(model.pricing?.input)}</td>
+      <td class="num">${priceCell(model.pricing?.output)}</td>
+      <td class="num hide-sm">${priceCell(model.pricing?.cache_hit)}</td>
+    </tr>`;
+}
+
+function openModel(model) {
+  openDrawer({
+    title: model.display_name || model.id,
+    subtitle: model.id,
+    body: `
+      <dl class="detail">
+        <dt>Vendor</dt><dd>${escapeHtml(model.producer || model.owned_by || '—')}</dd>
+        <dt>Owned by</dt><dd>${escapeHtml(model.owned_by || '—')}</dd>
+        <dt>Context</dt><dd>${model.context_window ? `${number(model.context_window)} tokens` : '—'}</dd>
+        <dt>Max output</dt><dd>${model.max_output_tokens ? `${number(model.max_output_tokens)} tokens` : '—'}</dd>
+        <dt>Capabilities</dt><dd>${capabilityMarkup(model)}</dd>
+        <dt>Reasoning</dt><dd>${reasoningMarkup(model)}</dd>
+      </dl>
+      <dl class="detail">
+        <dt>Input</dt><dd>${priceDetail(model.pricing?.input)}</dd>
+        <dt>Output</dt><dd>${priceDetail(model.pricing?.output)}</dd>
+        <dt>Cache write</dt><dd>${priceDetail(model.pricing?.cache_create)}</dd>
+        <dt>Cache read</dt><dd>${priceDetail(model.pricing?.cache_hit)}</dd>
+      </dl>
+      <p class="store__hint">Prices come from the catalog and are per million tokens. Unknown prices are left unknown.</p>
+    `,
+  });
+}
+
+function upstreamOf(modelId, names) {
+  const slash = modelId.indexOf('/');
+  if (slash === -1) return '';
+  const prefix = modelId.slice(0, slash);
+  return names.has(prefix) ? prefix : '';
+}
+
+function nameOf(modelId, names) {
+  const port = upstreamOf(modelId, names);
+  return port ? modelId.slice(port.length + 1) : modelId;
+}
+
+function capabilityWords(model) {
+  const capabilities = model.capabilities || {};
+  return [
+    capabilities.vision ? 'vision image' : '',
+    capabilities.tools ? 'tools function' : '',
+    capabilities.structured_output ? 'structured output json' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function capabilityMarkup(model) {
+  const capabilities = model.capabilities || {};
+  const items = [];
+  if (capabilities.vision) items.push(['vision', 'Accepts image input']);
+  if (capabilities.tools) items.push(['tools', 'Supports tool calling']);
+  if (capabilities.structured_output) items.push(['json', 'Supports structured output']);
+  if (items.length === 0) return '<span class="muted">—</span>';
+  return `<span class="cap">${items
+    .map(([label, title]) => `<span class="cap__item" title="${title}">${label}</span>`)
+    .join('')}</span>`;
+}
+
+function reasoningMarkup(model) {
+  const levels = model.reasoning?.effort_levels || [];
+  if (levels.length === 0) return '<span class="muted">—</span>';
+  const fallback = model.reasoning?.default_effort_level;
+  const prefix = fallback ? `default ${escapeHtml(fallback)} · ` : '';
+  return `<span class="reasoning">${prefix}${levels.map((level) => escapeHtml(level.value)).join(' ')}</span>`;
+}
+
+function priceCell(value) {
+  if (value == null) return '<span class="price price__unknown">—</span>';
+  return `<span class="price">$${value.toFixed(2)}</span>`;
+}
+
+function priceDetail(value) {
+  if (value == null) return 'unknown';
+  return `$${value.toFixed(2)} per million tokens`;
+}

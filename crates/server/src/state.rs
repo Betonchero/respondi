@@ -14,6 +14,7 @@ use crate::config::{Config, ConfigError, Upstream};
 use crate::error::ApiError;
 use crate::metrics::Metrics;
 use crate::routing::{Resolved, split_model};
+use crate::ui::UiState;
 
 /// State shared by every request handler.
 #[derive(Clone)]
@@ -28,6 +29,7 @@ pub struct AppState {
     concurrency: Arc<Semaphore>,
     metrics: Arc<Metrics>,
     store: Option<Arc<dyn Store>>,
+    ui: Arc<UiState>,
 }
 
 impl AppState {
@@ -71,6 +73,7 @@ impl AppState {
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
             metrics: Arc::new(Metrics::default()),
             store: build_store(config)?,
+            ui: UiState::from_config(config),
         })
     }
 
@@ -97,6 +100,7 @@ impl AppState {
                     .then(|| upstreams.keys().next().cloned())
                     .flatten()
             });
+        let ui = UiState::for_tests(&upstreams, default_model.clone(), client_api_key.is_some());
 
         Self {
             upstreams: Arc::new(upstreams),
@@ -109,6 +113,7 @@ impl AppState {
             concurrency: Arc::new(Semaphore::new(64)),
             metrics: Arc::new(Metrics::default()),
             store: None,
+            ui,
         }
     }
 
@@ -237,6 +242,11 @@ impl AppState {
     /// The configured response store, when persistence is enabled.
     pub fn store(&self) -> Option<&Arc<dyn Store>> {
         self.store.as_ref()
+    }
+
+    /// The embedded dashboard state.
+    pub fn ui(&self) -> &Arc<UiState> {
+        &self.ui
     }
 }
 

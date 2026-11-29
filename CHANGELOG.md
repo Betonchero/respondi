@@ -38,9 +38,28 @@ All notable changes to this project are documented here. The format follows
 - Opt-in OpenRouter smoke test for the Responses adapter: set
   `OPENROUTER_API_KEY` and run
   `cargo test -p respondi-upstream-openai-responses --test upstream -- --ignored openrouter_smoke`.
+- Embedded operator dashboard at `/ui/`: Overview, Requests, Models, and
+  Settings/Health pages built with vanilla ES modules and esbuild, then embedded
+  in the binary by `build.rs`. It serves live traffic from an in-memory ring
+  (routing and usage metadata only, never bodies, headers, or secrets), a
+  filterable request log with detail, the model catalog, and the redacted
+  configuration, with live updates over an SSE `/ui/api/events` stream and a
+  polling fallback.
+- `GET /ui/api/overview`, `/providers`, `/requests`, `/requests/{id}`,
+  `/models`, and `/config`. Assets are public and cached `immutable`; the HTML
+  is `no-cache` and carries CSP, `nosniff`, and frame-denial headers.
+- `make ui` and `make ui-dev` build the dashboard; the Docker image gains a
+  Node build stage, and CI builds the UI before the Rust checks.
+- `RESPONDI_API_KEY` environment override for `server.api_key`.
 
 ### Changed
 
+- Admin endpoints require `server.api_key` when one is configured; the
+  dashboard asks for it once and keeps it in `localStorage`. A non-loopback
+  `server.bind` without a key is now a configuration error, so container
+  deployments must set `RESPONDI_API_KEY` or `server.api_key`.
+- `url` is updated to 2.5.9 (RUSTSEC-2026-0592), and `cargo deny` ignores the
+  unmaintained `humantime` advisory that has no safe upgrade.
 - **Breaking configuration change:** the single `[upstream]` table is now
   `[upstreams.<name>]`, and `upstream.default_model` moved to
   `server.default_model` as a fully qualified `<upstream>/<model>` id. Existing

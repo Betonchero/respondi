@@ -1,0 +1,513 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-28T17:24:10Z",
+  "title": "Design System: respondi exchange",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Oxidized Copper",
+        "canonical": "#a3562f",
+        "tonalRamp": [
+          "oklch(12% 0.051 46.0)",
+          "oklch(24% 0.086 46.0)",
+          "oklch(36% 0.105 46.0)",
+          "oklch(48% 0.114 46.0)",
+          "oklch(60% 0.114 46.0)",
+          "oklch(72% 0.109 46.0)",
+          "oklch(84% 0.086 46.0)",
+          "oklch(94% 0.051 46.0)"
+        ]
+      },
+      "primary-deep": {
+        "role": "primary",
+        "displayName": "Burnt Copper",
+        "canonical": "#7d3f22",
+        "tonalRamp": [
+          "oklch(12% 0.043 44.4)",
+          "oklch(24% 0.072 44.4)",
+          "oklch(36% 0.088 44.4)",
+          "oklch(48% 0.096 44.4)",
+          "oklch(60% 0.096 44.4)",
+          "oklch(72% 0.091 44.4)",
+          "oklch(84% 0.072 44.4)",
+          "oklch(94% 0.043 44.4)"
+        ]
+      },
+      "primary-soft": {
+        "role": "primary",
+        "displayName": "Pale Copper Wash",
+        "canonical": "#ecd9cb",
+        "tonalRamp": [
+          "oklch(12% 0.013 58.8)",
+          "oklch(24% 0.021 58.8)",
+          "oklch(36% 0.026 58.8)",
+          "oklch(48% 0.028 58.8)",
+          "oklch(60% 0.028 58.8)",
+          "oklch(72% 0.027 58.8)",
+          "oklch(84% 0.021 58.8)",
+          "oklch(94% 0.013 58.8)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Chalk Enamel",
+        "canonical": "#e8e4da",
+        "tonalRamp": [
+          "oklch(12% 0.006 88.7)",
+          "oklch(24% 0.011 88.7)",
+          "oklch(36% 0.013 88.7)",
+          "oklch(48% 0.014 88.7)",
+          "oklch(60% 0.014 88.7)",
+          "oklch(72% 0.013 88.7)",
+          "oklch(84% 0.011 88.7)",
+          "oklch(94% 0.006 88.7)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Raised Panel",
+        "canonical": "#f3f0e8",
+        "tonalRamp": [
+          "oklch(12% 0.005 89.7)",
+          "oklch(24% 0.008 89.7)",
+          "oklch(36% 0.010 89.7)",
+          "oklch(48% 0.011 89.7)",
+          "oklch(60% 0.011 89.7)",
+          "oklch(72% 0.011 89.7)",
+          "oklch(84% 0.008 89.7)",
+          "oklch(94% 0.005 89.7)"
+        ]
+      },
+      "panel-recessed": {
+        "role": "neutral",
+        "displayName": "Recessed Rail",
+        "canonical": "#ded9cd",
+        "tonalRamp": [
+          "oklch(12% 0.008 88.0)",
+          "oklch(24% 0.013 88.0)",
+          "oklch(36% 0.016 88.0)",
+          "oklch(48% 0.017 88.0)",
+          "oklch(60% 0.017 88.0)",
+          "oklch(72% 0.016 88.0)",
+          "oklch(84% 0.013 88.0)",
+          "oklch(94% 0.008 88.0)"
+        ]
+      },
+      "panel-well": {
+        "role": "neutral",
+        "displayName": "Socket Well",
+        "canonical": "#d2ccbd",
+        "tonalRamp": [
+          "oklch(12% 0.010 88.7)",
+          "oklch(24% 0.016 88.7)",
+          "oklch(36% 0.020 88.7)",
+          "oklch(48% 0.021 88.7)",
+          "oklch(60% 0.021 88.7)",
+          "oklch(72% 0.020 88.7)",
+          "oklch(84% 0.016 88.7)",
+          "oklch(94% 0.010 88.7)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#17191a",
+        "tonalRamp": [
+          "oklch(12% 0.002 229.0)",
+          "oklch(24% 0.003 229.0)",
+          "oklch(36% 0.003 229.0)",
+          "oklch(48% 0.004 229.0)",
+          "oklch(60% 0.004 229.0)",
+          "oklch(72% 0.003 229.0)",
+          "oklch(84% 0.003 229.0)",
+          "oklch(94% 0.002 229.0)"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Secondary Ink",
+        "canonical": "#3b3d3a",
+        "tonalRamp": [
+          "oklch(12% 0.003 134.9)",
+          "oklch(24% 0.004 134.9)",
+          "oklch(36% 0.005 134.9)",
+          "oklch(48% 0.006 134.9)",
+          "oklch(60% 0.006 134.9)",
+          "oklch(72% 0.005 134.9)",
+          "oklch(84% 0.004 134.9)",
+          "oklch(94% 0.003 134.9)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#5f5e57",
+        "tonalRamp": [
+          "oklch(12% 0.005 100.2)",
+          "oklch(24% 0.008 100.2)",
+          "oklch(36% 0.010 100.2)",
+          "oklch(48% 0.011 100.2)",
+          "oklch(60% 0.011 100.2)",
+          "oklch(72% 0.010 100.2)",
+          "oklch(84% 0.008 100.2)",
+          "oklch(94% 0.005 100.2)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#c9c3b5",
+        "tonalRamp": [
+          "oklch(12% 0.009 87.5)",
+          "oklch(24% 0.015 87.5)",
+          "oklch(36% 0.019 87.5)",
+          "oklch(48% 0.020 87.5)",
+          "oklch(60% 0.020 87.5)",
+          "oklch(72% 0.019 87.5)",
+          "oklch(84% 0.015 87.5)",
+          "oklch(94% 0.009 87.5)"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#a9a294",
+        "tonalRamp": [
+          "oklch(12% 0.010 84.6)",
+          "oklch(24% 0.016 84.6)",
+          "oklch(36% 0.020 84.6)",
+          "oklch(48% 0.021 84.6)",
+          "oklch(60% 0.021 84.6)",
+          "oklch(72% 0.020 84.6)",
+          "oklch(84% 0.016 84.6)",
+          "oklch(94% 0.010 84.6)"
+        ]
+      },
+      "signal-green": {
+        "role": "secondary",
+        "displayName": "Signal Green",
+        "canonical": "#2f6b4f",
+        "tonalRamp": [
+          "oklch(12% 0.035 161.1)",
+          "oklch(24% 0.058 161.1)",
+          "oklch(36% 0.072 161.1)",
+          "oklch(48% 0.078 161.1)",
+          "oklch(60% 0.078 161.1)",
+          "oklch(72% 0.074 161.1)",
+          "oklch(84% 0.058 161.1)",
+          "oklch(94% 0.035 161.1)"
+        ]
+      },
+      "signal-amber": {
+        "role": "secondary",
+        "displayName": "Signal Amber",
+        "canonical": "#8a6218",
+        "tonalRamp": [
+          "oklch(12% 0.045 77.7)",
+          "oklch(24% 0.075 77.7)",
+          "oklch(36% 0.092 77.7)",
+          "oklch(48% 0.100 77.7)",
+          "oklch(60% 0.100 77.7)",
+          "oklch(72% 0.095 77.7)",
+          "oklch(84% 0.075 77.7)",
+          "oklch(94% 0.045 77.7)"
+        ]
+      },
+      "signal-red": {
+        "role": "secondary",
+        "displayName": "Signal Red",
+        "canonical": "#9c3527",
+        "tonalRamp": [
+          "oklch(12% 0.063 30.6)",
+          "oklch(24% 0.105 30.6)",
+          "oklch(36% 0.129 30.6)",
+          "oklch(48% 0.140 30.6)",
+          "oklch(60% 0.140 30.6)",
+          "oklch(72% 0.133 30.6)",
+          "oklch(84% 0.105 30.6)",
+          "oklch(94% 0.063 30.6)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles only; 26px, dropping to 22px at 640px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Wordmark, port and upstream names, drawer titles, row names."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Interface copy, empty states, hints; long copy capped at 52ch."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Button labels at 12px/500."
+      },
+      "field": {
+        "displayName": "Field",
+        "purpose": "Nav items, table cells, input and select values at 13px/400."
+      },
+      "label": {
+        "displayName": "Plate Label",
+        "purpose": "Uppercase tracked plates on panels, table heads, fields, and the rail."
+      },
+      "data": {
+        "displayName": "Data",
+        "purpose": "Machine-emitted values in Plex Mono with tabular numerals."
+      },
+      "data-micro": {
+        "displayName": "Micro Data",
+        "purpose": "Chips, nav codes, table sublines, and other 10px machine text."
+      }
+    },
+    "shadows": [
+      {
+        "name": "jack-well",
+        "value": "inset 0 1px 2px rgb(23 25 26 / 22%)",
+        "purpose": "The 18px nav jack, sunk into the rail."
+      },
+      {
+        "name": "port-socket",
+        "value": "inset 0 1px 3px rgb(23 25 26 / 24%)",
+        "purpose": "The 20px exchange-port socket that holds a status lamp."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-switch",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All entrance motion: tape rows, detail drawer, mobile sheet."
+      },
+      {
+        "name": "tape-in",
+        "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "A new call slides down 6px and fades in once."
+      },
+      {
+        "name": "drawer-in",
+        "value": "180ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Detail drawer enters from 12px right; mobile sheet from 12px below."
+      },
+      {
+        "name": "lamp-pulse",
+        "value": "2.4s ease-in-out infinite",
+        "purpose": "Live-connection lamp breathes between full and 40% opacity."
+      },
+      {
+        "name": "lamp-flash",
+        "value": "500ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Upstream port lamp settles from 1.9 scale when its call lands."
+      },
+      {
+        "name": "tape-blink",
+        "value": "1.2s steps(2, end) infinite",
+        "purpose": "The 2x12px copper tape mark blinks; paused state holds it at 40%."
+      },
+      {
+        "name": "skeleton",
+        "value": "1.2s ease-in-out infinite",
+        "purpose": "Loading fill breathes between 50% and full opacity."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation-duration 0.01ms, iteration-count 1, transition-duration 0.01ms",
+        "purpose": "Global prefers-reduced-motion override; all state still arrives."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "overview-two-column",
+        "value": "1100px",
+        "purpose": "Overview grid drops from three columns to two equal columns."
+      },
+      {
+        "name": "rail-horizontal",
+        "value": "900px",
+        "purpose": "Rail becomes a horizontal strip; settings go single column; main padding tightens."
+      },
+      {
+        "name": "overview-single",
+        "value": "800px",
+        "purpose": "Overview grid becomes one column."
+      },
+      {
+        "name": "stacked",
+        "value": "640px",
+        "purpose": "Page head stacks, toolbar becomes a six-column grid, table rows restack, drawer becomes a bottom sheet."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The copper key for the one action on a screen, such as Connect on the unlock panel.",
+      "html": "<button class='ds-btn-primary' type='button'>Connect</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--copper);border-radius:var(--radius);background:var(--copper);color:#fff;font-family:var(--font-ui);font-size:12px;font-weight:500;line-height:1.5;white-space:nowrap;cursor:pointer}.ds-btn-primary:hover{border-color:var(--copper-dark);background:var(--copper-dark)}.ds-btn-primary:active{transform:translateY(1px)}.ds-btn-primary:focus-visible{outline:2px solid var(--copper);outline-offset:2px}.ds-btn-primary:disabled{cursor:not-allowed;opacity:.5}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "A panel-stock key for navigation and secondary actions; may lead with a 15px stroked icon.",
+      "html": "<button class='ds-btn' type='button'>All calls <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M5 12h14M13 6l6 6-6 6'/></svg></button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--rule-strong);border-radius:var(--radius);background:var(--panel);color:var(--ink);font-family:var(--font-ui);font-size:12px;font-weight:500;line-height:1.5;text-decoration:none;white-space:nowrap;cursor:pointer}.ds-btn svg{width:15px;height:15px}.ds-btn:hover{background:var(--panel-2)}.ds-btn:active{transform:translateY(1px)}.ds-btn:focus-visible{outline:2px solid var(--copper);outline-offset:2px}.ds-btn:disabled{cursor:not-allowed;opacity:.5}"
+    },
+    {
+      "name": "Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "A recessed paper well with an uppercase plate label; used for search and the admin key.",
+      "html": "<div class='ds-field'><label for='ds-key'>Admin API key</label><input class='ds-input' id='ds-key' type='text' placeholder='server.api_key' spellcheck='false' /></div>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font-family:var(--font-ui)}.ds-field label{color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}.ds-input{height:32px;padding:0 9px;border:1px solid var(--rule-strong);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-ui);font-size:13px}.ds-input::placeholder{color:var(--muted)}.ds-input:focus{border-color:var(--copper);outline:2px solid var(--copper);outline-offset:0}"
+    },
+    {
+      "name": "Select Field",
+      "kind": "input",
+      "refersTo": "select-field",
+      "description": "The same paper well as an input, with the native arrow replaced by a 12px stroked chevron.",
+      "html": "<div class='ds-field'><label for='ds-status'>Status</label><select class='ds-select' id='ds-status'><option>all</option><option>ok</option><option>error</option></select></div>",
+      "css": ".ds-field{display:flex;flex-direction:column;gap:5px;font-family:var(--font-ui)}.ds-field label{color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}.ds-select{height:32px;padding:0 28px 0 9px;border:1px solid var(--rule-strong);border-radius:var(--radius);background-color:var(--paper);color:var(--ink);font-family:var(--font-ui);font-size:13px;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%235f5e57' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 8px center}.ds-select:focus{border-color:var(--copper);outline:2px solid var(--copper);outline-offset:0}"
+    },
+    {
+      "name": "Nav Jack Item",
+      "kind": "nav",
+      "refersTo": "nav-jack-item-active",
+      "description": "A patch-bay row: 18px jack and pin, section name, and monospace code; the current page is plugged in.",
+      "html": "<nav class='ds-nav' aria-label='Sections'><a class='ds-nav-item ds-nav-item--active' href='#' aria-current='page'><span class='ds-jack'><span class='ds-jack-pin'></span></span><span>Requests</span><span class='ds-nav-code'>02</span></a><a class='ds-nav-item' href='#'><span class='ds-jack'><span class='ds-jack-pin'></span></span><span>Models</span><span class='ds-nav-code'>03</span></a></nav>",
+      "css": ".ds-nav{display:flex;flex-direction:column;gap:2px;width:208px;padding:18px 12px;border-right:1px solid var(--rule);background:var(--panel-2);font-family:var(--font-ui)}.ds-nav-item{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px 0 8px;border:1px solid transparent;border-radius:var(--radius);color:var(--ink-2);font-size:13px;text-decoration:none}.ds-nav-item:hover{border-color:var(--rule);background:var(--panel)}.ds-nav-item:focus-visible{outline:2px solid var(--copper);outline-offset:2px}.ds-nav-item--active{border-color:var(--rule-strong);background:var(--panel);color:var(--ink)}.ds-jack{display:grid;place-items:center;flex:none;width:18px;height:18px;border:1px solid var(--rule-strong);border-radius:50%;background:var(--panel-3);box-shadow:inset 0 1px 2px rgb(23 25 26 / 22%)}.ds-jack-pin{width:6px;height:6px;border-radius:50%;background:var(--rule-strong)}.ds-nav-item--active .ds-jack{border-color:var(--copper-dark)}.ds-nav-item--active .ds-jack-pin{background:var(--copper)}.ds-nav-code{margin-left:auto;color:var(--muted);font-family:var(--font-mono);font-size:10px;letter-spacing:.04em}.ds-nav-item--active .ds-nav-code{color:var(--copper-dark)}"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "A 21px monospace tag for inline data (port names, kinds) or copper-marked page facts.",
+      "html": "<span class='ds-chip'>openai</span> <span class='ds-chip ds-chip--copper'>ring &middot; 500 max</span> <span class='ds-chip ds-chip--quiet'>stream</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel-2);color:var(--ink-2);font-family:var(--font-mono);font-size:10px;line-height:1;white-space:nowrap}.ds-chip--copper{border-color:var(--copper);background:var(--copper-soft);color:var(--copper-dark)}.ds-chip--quiet{background:transparent}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "The raised sheet: 1px rule, 2px corners, a plate head with a hairline divider, and no shadow.",
+      "html": "<section class='ds-panel'><div class='ds-panel-head'><h2 class='ds-panel-title'>Ledger</h2><span class='ds-panel-meta'>since start</span></div><div class='ds-panel-body'><div class='ds-ledger-row'><span>Calls</span><span class='ds-num'>1,284</span></div><div class='ds-ledger-row'><span>Errors</span><span class='ds-num'>2</span></div><div class='ds-ledger-row'><span>Mean latency</span><span class='ds-num'>412ms</span></div></div></section>",
+      "css": ".ds-panel{border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);color:var(--ink);font-family:var(--font-ui)}.ds-panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;padding:10px 14px;border-bottom:1px solid var(--rule)}.ds-panel-title{margin:0;color:var(--ink-2);font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}.ds-panel-meta{font-size:12px;color:var(--muted)}.ds-panel-body{padding:14px}.ds-ledger-row{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--rule);font-size:12px}.ds-ledger-row:last-child{border-bottom:0}.ds-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Status Lamp & Socket",
+      "kind": "custom",
+      "refersTo": "status-lamp",
+      "description": "The only round state signal: a 7px lamp in green, amber, or red, optionally sunk in a 20px port socket.",
+      "html": "<div class='ds-lamps'><span class='ds-socket'><span class='ds-lamp ds-lamp--ok'></span></span><span class='ds-status'><span class='ds-lamp ds-lamp--live'></span>live</span><span class='ds-status'><span class='ds-lamp ds-lamp--warn'></span>connecting</span><span class='ds-status'><span class='ds-lamp ds-lamp--error'></span>offline</span></div>",
+      "css": ".ds-lamps{display:flex;align-items:center;gap:16px;font-family:var(--font-ui)}.ds-socket{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid var(--rule-strong);border-radius:50%;background:var(--panel-2);box-shadow:inset 0 1px 3px rgb(23 25 26 / 24%)}.ds-lamp{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rule-strong)}.ds-lamp--ok{background:var(--green)}.ds-lamp--live{background:var(--green);animation:ds-lamp-pulse 2.4s ease-in-out infinite}.ds-lamp--warn{background:var(--amber)}.ds-lamp--error{background:var(--red)}.ds-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);white-space:nowrap}@keyframes ds-lamp-pulse{0%,100%{opacity:1}50%{opacity:.4}}@media (prefers-reduced-motion: reduce){.ds-lamp--live{animation:none}}"
+    },
+    {
+      "name": "Live Tape Row",
+      "kind": "custom",
+      "refersTo": "live-tape-row",
+      "description": "One call as it lands: mono time and path, sans model, quiet port chip, lamp plus status word, and right-aligned tabular numbers.",
+      "html": "<table class='ds-tape'><thead><tr><th>Time</th><th>Call</th><th>Model</th><th>Port</th><th>Status</th><th class='ds-num-cell'>Latency</th></tr></thead><tbody><tr class='ds-tape-row' tabindex='0'><td class='ds-mono ds-muted'>17:24:10</td><td><div class='ds-mono'>/v1/responses</div><div class='ds-sub'>POST &middot; 2s ago</div></td><td>openai/gpt-4.1</td><td><span class='ds-chip ds-chip--quiet'>openai</span></td><td><span class='ds-status'><span class='ds-lamp ds-lamp--ok'></span>200</span></td><td class='ds-num-cell'>1.42s</td></tr></tbody></table>",
+      "css": ".ds-tape{width:100%;border-collapse:collapse;font-family:var(--font-ui);font-size:13px;color:var(--ink)}.ds-tape th{padding:8px 12px;border-bottom:1px solid var(--rule);background:var(--panel);color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.1em;text-align:left;text-transform:uppercase;white-space:nowrap}.ds-tape td{padding:9px 12px;border-bottom:1px solid var(--rule);vertical-align:middle}.ds-tape-row{cursor:pointer}.ds-tape-row:hover{background:var(--panel-2)}.ds-tape-row:focus-visible{outline:2px solid var(--copper);outline-offset:-2px}.ds-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}.ds-muted{color:var(--muted)}.ds-sub{margin-top:2px;color:var(--muted);font-family:var(--font-mono);font-size:10px;letter-spacing:.02em}.ds-num-cell{text-align:right;white-space:nowrap;font-family:var(--font-mono);font-variant-numeric:tabular-nums}.ds-chip{display:inline-flex;align-items:center;height:21px;padding:0 7px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel-2);color:var(--ink-2);font-family:var(--font-mono);font-size:10px;line-height:1;white-space:nowrap}.ds-chip--quiet{background:transparent}.ds-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);white-space:nowrap}.ds-lamp{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rule-strong)}.ds-lamp--ok{background:var(--green)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Exchange Floor",
+    "overview": "respondi's dashboard is a staffed telephone exchange, not a control panel. Requests are calls, upstreams are ports, and the live tape is the switchboard. The operator walks in mid-shift: the room is quiet, the equipment is warm, and the only thing that moves is the board telling you a call just landed. Every surface is chalk-enamel paper or a sheet of raised panel stock; every separation is a hairline; every number is set in monospace like a stamped record. Nothing is decorative, because in a working exchange decoration is a fault.\n\nThe density is operator-grade. Rows sit at 38px in the rail, 30px for keys, 32px for fields, 21px for chips, and tabular data runs at 10–13px. The page never exceeds a 26px title, so the eye stays on the tape instead of on a hero. Depth is physical but shallow: surfaces are flat, and the only shadows in the system are two inset shadows that make the round jacks and port sockets read as holes punched in the panel.\n\nThe world's one luxury is copper. Oxidized copper marks the live circuit: the primary key, the selected jack, the focus ring, the caret, the text selection, the meter fill, the tape's blinking mark. It is never a background wash or a heading accent. Motion is state, not choreography: a new call slides in, the port lamp for that call flashes once, the live lamp breathes.",
+    "keyCharacteristics": [
+      "Chalk-enamel ground (#e8e4da) and one raised panel tone (#f3f0e8); the rail and wells step down through two darker stock tones.",
+      "Oxidized copper (#a3562f) only on action, selection, focus, and the tape mark.",
+      "1px hairlines at two weights carry all separation; no card shadows, no gradients, no glass.",
+      "One interface sans, Plex Sans (400–600), plus Plex Mono (400/500) for every machine-emitted value.",
+      "2px corners on rectangles; circles are reserved for jacks, sockets, and status lamps.",
+      "Status is a 7px lamp plus a word; never color alone.",
+      "The live tape leads the Overview; totals live in a ledger below it, never in KPI cards."
+    ],
+    "rules": [
+      {
+        "name": "The Copper Is a Lever Rule",
+        "body": "Copper appears only where the operator can act or where the system has selected something: keys, focus, selection, the selected jack, the meter, the tape mark. If a copper element cannot be clicked, chosen, or focused, it is decoration and does not belong on the floor.",
+        "section": "colors"
+      },
+      {
+        "name": "The Lamp Never Speaks Alone Rule",
+        "body": "Every lamp is followed by a word, and every status string carries a lamp. State is never encoded in color alone; a colorblind operator reads the same answer.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Planes Rule",
+        "body": "There is a ground (paper) and one raised sheet (panel). The two darker stocks are recesses for rails, wells, hover, and tracks, not a third plane. No gradients, no translucent glass, no tinted hero bands.",
+        "section": "colors"
+      },
+      {
+        "name": "The Data Wears Mono Rule",
+        "body": "Every value the machine emits is Plex Mono with tabular numerals; prose, labels, and actions are Plex Sans. A model id in a sans face or a duration in a proportional figure is off-system.",
+        "section": "typography"
+      },
+      {
+        "name": "The Plate Label Rule",
+        "body": "Uppercase tracked labels are plates fastened to a panel, table, field, or rail. They never float above a page heading as an eyebrow or kicker; a heading that needs context gets a panel header or a subtitle line.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "No display face, no second sans, no downloaded icon font. Hierarchy comes from size, weight, and the sans/mono contrast — nothing else.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tape Leads Rule",
+        "body": "Overview begins with the full-width live tape. No hero number, no KPI card row, no sparkline above it. Totals belong in the ledger below, where they read as a record rather than a headline.",
+        "section": "layout"
+      },
+      {
+        "name": "The Hairline Frame Rule",
+        "body": "Separation is a 1px rule at rule weight, strengthened to rule-strong only where a boundary must hold (controls, the selected nav item, the drawer edge). Gaps do not substitute for rules, and shadows never do.",
+        "section": "layout"
+      },
+      {
+        "name": "The Recess Only Rule",
+        "body": "The only shadow is an inset at a round jack or socket. It describes a hole in the panel, not lift. Any outer shadow, glow, or drop shadow is a different world.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Drawer Is a Wall Rule",
+        "body": "The detail drawer and the mobile sheet attach to the frame with a rule-strong hairline and a 180ms slide; they do not float over a scrim with a shadow. Occlusion is handled by the fixed edge and focus trap, not by depth.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Two-Pixel Rule",
+        "body": "No rectangle exceeds a 2px radius. A pill is a different establishment.",
+        "section": "shapes"
+      },
+      {
+        "name": "The Circle Means Connection Rule",
+        "body": "A circle is a jack, a socket, or a lamp. If a round element is not making a connection or showing state, it is a mistake.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do reserve copper for action, selection, focus, the meter fill, and the tape mark; keep it off backgrounds and headings.",
+      "Do build all structure from 1px rule / rule-strong hairlines and the 2px radius.",
+      "Do set every machine value in Plex Mono with tabular-nums, including ids, paths, durations, tokens, and money.",
+      "Do pair every lamp with a word and every status word with a lamp.",
+      "Do use panel-recessed and panel-well only as recesses: rail, wells, hover, tracks.",
+      "Do keep the live tape full width at the top of Overview and put totals in the ledger below.",
+      "Do use inline stroked SVG for icons at 1.6px stroke, 15–18px size; the exchange mark and search magnifier are already inline.",
+      "Do honor prefers-reduced-motion; the global override collapses animation to 0.01ms and one iteration."
+    ],
+    "donts": [
+      "Don't add outer shadows, glows, or floating cards; the only shadow is an inset jack or socket well.",
+      "Don't introduce a display face, a second sans, a glyph icon font, or a hosted icon set.",
+      "Don't use uppercase tracked text as an eyebrow or kicker above a heading; it exists only as a plate on a panel, table, field, or rail.",
+      "Don't exceed a 2px radius on rectangles or turn a key or chip into a pill.",
+      "Don't use hard offset shadows, gradients, glass, or purple anything.",
+      "Don't fill an ordinary panel, row, or button with a signal color; green, amber, and red are lamp and text weights, except the dedicated warning field that uses the amber family on its own tokens.",
+      "Don't add decorative charts, sparklines, or invented metrics; real data and honest unknowns only.",
+      "Don't make a round element that is not a jack, socket, or lamp."
+    ]
+  }
+}

@@ -177,8 +177,11 @@ owned_by = "respondi"
 enabled = false
 # models (520 KB, no cost/effort levels), catalog (6.5 MB, full), or api.
 source = "catalog"
-# The provider block used for exact lookups (cost, reasoning controls).
-provider = "deepseek"
+# The models.dev provider block used for exact lookups (cost, reasoning
+# controls). When omitted, the upstream name is used if models.dev has a
+# provider with that id. For several upstreams, set it per upstream in
+# [catalog.providers.<name>] instead of globally.
+# provider = "deepseek"
 # Override the URL, or read a local snapshot instead of fetching.
 # url = "https://models.dev/catalog.json?type=all"
 # path = "/etc/respondi/models-dev.json"

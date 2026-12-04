@@ -488,11 +488,14 @@ disable models.dev independently with `models_dev = { enabled = false }`.
 models.dev is opt-in and MIT-licensed. `source = "catalog"` fetches about 675 KB
 gzipped and includes `cost` and `reasoning_options`; `source = "models"` is
 about 59 KB but has no pricing or effort levels. Set `provider` to the
-models.dev provider id so lookups match upstream model ids exactly. Use `path`
-to read a pinned local snapshot instead of fetching, and `aliases` when the
-upstream renames a model. The payload is fetched once and shared, but enrichment
-uses each upstream's provider and mode. When `cache_dir` is set, raw payloads
-are cached so restarts and offline runs keep the last good catalog.
+models.dev provider id so lookups match upstream model ids exactly. When it is
+unset and the upstream name matches a models.dev provider id, that provider is
+used automatically; set it explicitly (or per upstream) when the local name
+differs. Use `path` to read a pinned local snapshot instead of fetching, and
+`aliases` when the upstream renames a model. The payload is fetched once and
+shared, but enrichment uses each upstream's provider and mode. When `cache_dir`
+is set, raw payloads are cached so restarts and offline runs keep the last good
+catalog.
 
 If `server.api_key` is set, `/v1/models` requires the same bearer token as the
 other routes. Set `catalog.enabled = false` to remove the route entirely.

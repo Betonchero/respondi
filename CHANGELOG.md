@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-03
 
 ### Added
 
@@ -65,6 +65,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- models.dev enrichment infers the provider from the upstream name when
+  `catalog.models_dev.provider` is unset and models.dev has a provider with that
+  id. With `source = "catalog"`, native ids such as `deepseek-flash` now match
+  their provider-scoped entry, so cost and reasoning data apply without
+  configuring `provider` explicitly.
 - Admin endpoints require `server.api_key` when one is configured; the
   dashboard asks for it once and keeps it in `localStorage`. A non-loopback
   `server.bind` without a key is now a configuration error, so container

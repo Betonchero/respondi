@@ -547,3 +547,72 @@ async fn pricing_and_reasoning_are_scoped_per_upstream() {
         Some(10.0)
     );
 }
+
+#[tokio::test]
+async fn infers_models_dev_provider_from_the_upstream_name() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "deepseek-flash", "object": "model", "owned_by": "deepseek"}]
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = std::env::temp_dir().join(format!(
+        "respondi-models-dev-provider-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let payload = dir.join("catalog.json");
+    std::fs::write(
+        &payload,
+        serde_json::to_vec(&json!({
+            "models": {},
+            "providers": {
+                "deepseek": {
+                    "name": "DeepSeek",
+                    "models": {
+                        "deepseek-flash": {
+                            "name": "DeepSeek Flash",
+                            "limit": {"context": 1048576, "output": 393216},
+                            "cost": {"input": 0.15, "output": 0.6, "cache_read": 0.003}
+                        }
+                    }
+                }
+            }
+        }))
+        .expect("json"),
+    )
+    .expect("write");
+
+    let mut settings = config(server.uri());
+    settings.upstreams.insert(
+        "deepseek".to_owned(),
+        Upstream {
+            base_url: server.uri(),
+            api_key: Some("test-key".to_owned()),
+            ..Upstream::default()
+        },
+    );
+    settings.upstreams.remove("openai");
+    settings.catalog.models_dev = ModelsDevConfig {
+        enabled: true,
+        source: "catalog".to_owned(),
+        path: Some(payload.display().to_string()),
+        refresh_secs: 0,
+        ..ModelsDevConfig::default()
+    };
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+    let model = &body["data"][0];
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(model["id"], "deepseek/deepseek-flash");
+    assert_eq!(model["display_name"], "DeepSeek Flash");
+    assert_eq!(model["pricing"]["input"], 0.15);
+    assert_eq!(model["pricing"]["output"], 0.6);
+    assert_eq!(model["pricing"]["cache_hit"], 0.003);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

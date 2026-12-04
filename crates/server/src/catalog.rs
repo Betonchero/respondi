@@ -476,10 +476,16 @@ impl CatalogState {
             if let (Some(settings), Some(source), Some(value)) =
                 (&provider.models_dev, &self.models_dev, &payloads.models_dev)
             {
-                let data = ModelsDevData::from_payload(
+                let scoped = models_dev_provider(
                     value,
                     source.source,
                     settings.provider.as_deref(),
+                    &provider.name,
+                );
+                let data = ModelsDevData::from_payload(
+                    value,
+                    source.source,
+                    scoped,
                     source.aliases.clone(),
                 );
                 enrich_from_models_dev(&mut provider_models, &data, settings.mode);
@@ -545,6 +551,34 @@ impl ModelsDevSourceConfig {
 
 fn provider_enabled(overrides: Option<&CatalogProviderConfig>) -> bool {
     overrides.and_then(|entry| entry.enabled).unwrap_or(true)
+}
+
+/// The models.dev provider id to scope an upstream's lookups to.
+///
+/// An explicit `models_dev.provider` always wins. Otherwise use the upstream
+/// name when the payload has a provider by that name, so a native model id such
+/// as `deepseek-flash` matches its provider-scoped entry instead of only the
+/// canonical `deepseek/...` id.
+fn models_dev_provider<'a>(
+    value: &'a Value,
+    source: ModelsDevSource,
+    configured: Option<&'a str>,
+    upstream: &'a str,
+) -> Option<&'a str> {
+    if configured.is_some() {
+        return configured;
+    }
+    let known = match source {
+        ModelsDevSource::Catalog => value
+            .get("providers")
+            .and_then(Value::as_object)
+            .is_some_and(|providers| providers.contains_key(upstream)),
+        ModelsDevSource::Api => value
+            .as_object()
+            .is_some_and(|providers| providers.contains_key(upstream)),
+        ModelsDevSource::Models => false,
+    };
+    known.then_some(upstream)
 }
 
 fn provider_models_dev(

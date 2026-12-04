@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
-use respondi_core::UpstreamError;
+use respondi_core::{ReasoningFormat, UpstreamError};
 use respondi_ir::{Event, Usage};
 use serde::Deserialize;
 
@@ -98,6 +98,7 @@ pub struct ResponsesStreamDecoder {
     saw_tool_call: bool,
     tool_calls: BTreeMap<usize, ToolCallState>,
     reasoning: BTreeMap<usize, ReasoningState>,
+    reasoning_format: ReasoningFormat,
     finalized: bool,
 }
 
@@ -121,8 +122,19 @@ struct ReasoningState {
 
 impl ResponsesStreamDecoder {
     /// Create a decoder for one streamed response.
+    ///
+    /// Encrypted reasoning is dropped; only raw traces are decoded. Use
+    /// [`Self::new_with`] to select a different reasoning policy.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a decoder with an explicit reasoning policy.
+    pub fn new_with(reasoning_format: ReasoningFormat) -> Self {
+        Self {
+            reasoning_format,
+            ..Self::default()
+        }
     }
 
     /// Decode one SSE data payload.
@@ -286,11 +298,16 @@ impl ResponsesStreamDecoder {
                 }
             }
             OutputItem::Reasoning { id, format, .. } => {
+                let format = match &self.reasoning_format {
+                    ReasoningFormat::Disabled => None,
+                    ReasoningFormat::Infer => format.filter(|value| !value.is_empty()),
+                    ReasoningFormat::Fixed(value) => Some(value.clone()),
+                };
                 let state = self.reasoning.entry(index).or_default();
                 if let Some(id) = id.filter(|value| !value.is_empty()) {
                     state.id = Some(id);
                 }
-                if let Some(format) = format.filter(|value| !value.is_empty()) {
+                if let Some(format) = format {
                     state.format = Some(format);
                 }
                 if !state.started {
@@ -335,14 +352,21 @@ impl ResponsesStreamDecoder {
                 let has_raw = state.had_raw
                     || !crate::response::content_texts(content.as_deref().unwrap_or_default())
                         .is_empty();
-                let format = format
-                    .filter(|value| !value.is_empty())
-                    .or(state.format)
-                    .or_else(|| {
-                        (encrypted.is_some() && !has_raw)
-                            .then(|| crate::REASONING_FORMAT.to_owned())
-                    });
-                let known = format.as_deref().is_some_and(|format| format != "unknown");
+                let (format, encrypted) = match &self.reasoning_format {
+                    ReasoningFormat::Disabled => (None, None),
+                    ReasoningFormat::Infer => {
+                        let format = format
+                            .filter(|value| !value.is_empty())
+                            .or(state.format)
+                            .or_else(|| {
+                                (encrypted.is_some() && !has_raw)
+                                    .then(|| crate::REASONING_FORMAT.to_owned())
+                            });
+                        let known = format.as_deref().is_some_and(|format| format != "unknown");
+                        (format, encrypted.filter(|_| known))
+                    }
+                    ReasoningFormat::Fixed(value) => (Some(value.clone()), encrypted),
+                };
                 if !state.started {
                     events.push(Event::ReasoningStart {
                         id: id.or(state.id).filter(|value| !value.is_empty()),
@@ -363,7 +387,7 @@ impl ResponsesStreamDecoder {
                         events.push(Event::ReasoningDelta(text));
                     }
                 }
-                if let Some(signature) = encrypted.filter(|_| known) {
+                if let Some(signature) = encrypted {
                     events.push(Event::ReasoningSignature(signature));
                 }
                 events.push(Event::ReasoningEnd);
@@ -463,15 +487,18 @@ where
     )
 }
 
-/// Turn SSE data payloads into neutral events.
-pub fn event_stream<S>(data: S) -> impl Stream<Item = Result<Event, UpstreamError>> + Send
+/// Turn SSE data payloads into neutral events under a reasoning policy.
+pub fn event_stream<S>(
+    data: S,
+    reasoning_format: ReasoningFormat,
+) -> impl Stream<Item = Result<Event, UpstreamError>> + Send
 where
     S: Stream<Item = Result<String, UpstreamError>> + Send + 'static,
 {
     stream::unfold(
         (
             Box::pin(data),
-            ResponsesStreamDecoder::new(),
+            ResponsesStreamDecoder::new_with(reasoning_format),
             VecDeque::new(),
             false,
         ),

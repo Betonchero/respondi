@@ -24,6 +24,8 @@ pub struct Options<'a> {
     pub version: &'a str,
     /// Whether to ask for automatic prompt caching.
     pub cache_control: CacheControl,
+    /// The reasoning dialect to accept when replaying a thinking block.
+    pub reasoning_format: &'a str,
 }
 
 impl Options<'_> {
@@ -39,6 +41,7 @@ impl Default for Options<'_> {
         Self {
             version: crate::ANTHROPIC_VERSION,
             cache_control: CacheControl::default(),
+            reasoning_format: crate::REASONING_FORMAT,
         }
     }
 }
@@ -70,7 +73,7 @@ pub fn encode_with(
         body.insert("system".to_owned(), Value::String(system));
     }
 
-    let messages = encode_messages(request, prefix_len)?;
+    let messages = encode_messages(request, prefix_len, options.reasoning_format)?;
     if messages.is_empty() {
         return Err(UpstreamError::invalid(
             Some("input"),
@@ -230,7 +233,11 @@ impl OutgoingMessage {
     }
 }
 
-fn encode_messages(request: &Request, prefix_len: usize) -> Result<Vec<Value>, UpstreamError> {
+fn encode_messages(
+    request: &Request,
+    prefix_len: usize,
+    reasoning_format: &str,
+) -> Result<Vec<Value>, UpstreamError> {
     let mut messages: Vec<OutgoingMessage> = Vec::new();
 
     for (index, item) in request.input.iter().enumerate() {
@@ -272,7 +279,7 @@ fn encode_messages(request: &Request, prefix_len: usize) -> Result<Vec<Value>, U
                 }
             },
             Item::Reasoning(reasoning) => {
-                if let Some(block) = reasoning_block(reasoning) {
+                if let Some(block) = reasoning_block(reasoning, reasoning_format) {
                     push_assistant_block(&mut messages, block);
                 }
             }
@@ -413,8 +420,8 @@ fn text_block(text: &str) -> Value {
 /// A signature is bound to the provider that produced it: sending a Gemini or
 /// OpenAI blob to Anthropic is rejected. Only an exact `format` match
 /// authorizes replay, so an absent format (unknown provenance) is dropped too.
-fn reasoning_block(reasoning: &Reasoning) -> Option<Value> {
-    if reasoning.format.as_deref() != Some(crate::REASONING_FORMAT) {
+fn reasoning_block(reasoning: &Reasoning, reasoning_format: &str) -> Option<Value> {
+    if reasoning.format.as_deref() != Some(reasoning_format) {
         return None;
     }
     let encrypted = reasoning.encrypted_content.as_deref()?;

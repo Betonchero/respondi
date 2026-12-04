@@ -126,6 +126,7 @@ fn asks_for_automatic_prompt_caching_by_default() {
         &request::Options {
             version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION,
             cache_control: respondi_upstream_anthropic_messages::CacheControl::Off,
+            reasoning_format: respondi_upstream_anthropic_messages::REASONING_FORMAT,
         },
     )
     .expect("encode");
@@ -150,6 +151,7 @@ fn drops_sampling_parameters_on_the_version_that_removed_them() {
         &request::Options {
             version: "2026-10-21",
             cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
+            reasoning_format: respondi_upstream_anthropic_messages::REASONING_FORMAT,
         },
     )
     .expect("encode");
@@ -464,6 +466,49 @@ fn drops_reasoning_encrypted_for_another_dialect() {
 }
 
 #[test]
+fn honours_a_configured_reasoning_format_override() {
+    let payload = json!({
+        "id": "msg_1",
+        "model": "claude-upstream",
+        "content": [{"type": "thinking", "thinking": "plan", "signature": "sig_1"}],
+        "stop_reason": "end_turn"
+    });
+
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "fallback",
+        "custom-claude-v1",
+    )
+    .expect("decode");
+    let Item::Reasoning(reasoning) = &decoded.items[0] else {
+        panic!("expected reasoning");
+    };
+    assert_eq!(reasoning.format.as_deref(), Some("custom-claude-v1"));
+
+    let request = Request {
+        instructions: None,
+        input: vec![
+            message(Role::User, "hello"),
+            Item::Reasoning(reasoning.clone()),
+            message(Role::Assistant, "hi"),
+        ],
+        ..base_request()
+    };
+    let encoded = request::encode_with(
+        &request,
+        "anthropic-test",
+        &request::Options {
+            version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION,
+            cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
+            reasoning_format: "custom-claude-v1",
+        },
+    )
+    .expect("encode");
+    assert_eq!(encoded["messages"][1]["content"][0]["type"], "thinking");
+    assert_eq!(encoded["messages"][1]["content"][0]["signature"], "sig_1");
+}
+
+#[test]
 fn decodes_redacted_thinking_and_stop_reasons() {
     let payload = json!({
         "id": "msg_1",
@@ -721,6 +766,7 @@ fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> Anth
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "anthropic-default".to_owned(),
+        reasoning_format: respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned(),
         version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION.to_owned(),
         cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
         timeout,
@@ -741,6 +787,7 @@ fn client_with_transforms(
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "anthropic-default".to_owned(),
+        reasoning_format: respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned(),
         version: respondi_upstream_anthropic_messages::ANTHROPIC_VERSION.to_owned(),
         cache_control: respondi_upstream_anthropic_messages::CacheControl::default(),
         timeout: Duration::from_secs(5),
@@ -804,6 +851,7 @@ async fn sends_the_configured_api_version() {
         base_url: server.uri(),
         api_key: Some("test-key".to_owned()),
         default_model: "anthropic-default".to_owned(),
+        reasoning_format: respondi_upstream_anthropic_messages::REASONING_FORMAT.to_owned(),
         version: "2026-10-21".to_owned(),
         cache_control: respondi_upstream_anthropic_messages::CacheControl::Off,
         timeout: Duration::from_secs(5),

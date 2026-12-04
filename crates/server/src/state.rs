@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use respondi_core::Upstream as UpstreamTrait;
+use respondi_core::{ReasoningFormat, Upstream as UpstreamTrait};
 use respondi_store::{RedbStore, Store};
 use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -281,6 +281,15 @@ fn build_store(config: &Config) -> Result<Option<Arc<dyn Store>>, ConfigError> {
     Ok(Some(Arc::new(store)))
 }
 
+fn fixed_reasoning_format(configured: Option<&str>, default: &str) -> String {
+    match configured {
+        // A fixed-dialect adapter has no detection to infer: its own dialect
+        // is the default. A real override replaces it verbatim.
+        None | Some("infer") => default.to_owned(),
+        Some(value) => value.to_owned(),
+    }
+}
+
 fn build_upstream(
     name: &str,
     settings: &Upstream,
@@ -302,6 +311,10 @@ fn build_upstream(
                 base_url: settings.base_url.clone(),
                 api_key: settings.api_key.clone(),
                 default_model,
+                reasoning_format: fixed_reasoning_format(
+                    settings.reasoning_format.as_deref(),
+                    respondi_upstream_anthropic_messages::REASONING_FORMAT,
+                ),
                 version: settings.anthropic_version.clone(),
                 cache_control: settings.anthropic_cache_control,
                 timeout: settings.timeout(),
@@ -325,6 +338,10 @@ fn build_upstream(
                 base_url: settings.base_url.clone(),
                 api_key: settings.api_key.clone(),
                 default_model,
+                reasoning_format: ReasoningFormat::from_config(
+                    settings.reasoning_format.as_deref(),
+                ),
+                reasoning_model_check: settings.reasoning_model_check,
                 timeout: settings.timeout(),
                 connect_timeout: settings.connect_timeout(),
                 retry_attempts: settings.retry_attempts,
@@ -346,6 +363,10 @@ fn build_upstream(
                 base_url: settings.base_url.clone(),
                 api_key: settings.api_key.clone(),
                 default_model,
+                reasoning_format: fixed_reasoning_format(
+                    settings.reasoning_format.as_deref(),
+                    respondi_upstream_gemini_interactions::REASONING_FORMAT,
+                ),
                 timeout: settings.timeout(),
                 connect_timeout: settings.connect_timeout(),
                 retry_attempts: settings.retry_attempts,

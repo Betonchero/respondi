@@ -8,6 +8,15 @@ use serde_json::{Map, Value, json};
 
 /// Encode a neutral request as an `interactions.create` JSON body.
 pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
+    encode_with(request, model, crate::REASONING_FORMAT)
+}
+
+/// Encode a neutral request with a reasoning dialect.
+pub fn encode_with(
+    request: &Request,
+    model: &str,
+    reasoning_format: &str,
+) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
     let prefix_len = leading_instruction_len(request);
@@ -16,7 +25,7 @@ pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     body.insert(
         "input".to_owned(),
-        Value::Array(encode_input(request, prefix_len)?),
+        Value::Array(encode_input(request, prefix_len, reasoning_format)?),
     );
     body.insert("stream".to_owned(), Value::Bool(request.stream));
     body.insert("store".to_owned(), Value::Bool(false));
@@ -122,7 +131,11 @@ fn system_instruction(
     Ok((!joined.is_empty()).then_some(joined))
 }
 
-fn encode_input(request: &Request, prefix_len: usize) -> Result<Vec<Value>, UpstreamError> {
+fn encode_input(
+    request: &Request,
+    prefix_len: usize,
+    reasoning_format: &str,
+) -> Result<Vec<Value>, UpstreamError> {
     let mut steps = Vec::new();
     let mut call_names = BTreeMap::new();
     let mut thought_available = false;
@@ -175,7 +188,7 @@ fn encode_input(request: &Request, prefix_len: usize) -> Result<Vec<Value>, Upst
                 // Gemini also binds the signature to its own dialect, so only
                 // an exact `format` match authorizes it and a step without one
                 // could not be valid input anyway.
-                if reasoning.format.as_deref() != Some(crate::REASONING_FORMAT) {
+                if reasoning.format.as_deref() != Some(reasoning_format) {
                     continue;
                 }
                 let Some(signature) = reasoning

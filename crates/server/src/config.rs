@@ -122,6 +122,25 @@ pub struct Upstream {
     /// The provider API key, or `env:NAME`.
     #[serde(default)]
     pub api_key: Option<String>,
+    /// How this upstream labels and replays encrypted reasoning.
+    ///
+    /// Unset replays raw reasoning only for the Responses adapter. `infer`
+    /// keeps the OpenRouter-style per-item dialect; any other value is a fixed
+    /// dialect. Anthropic and Gemini default to their built-in dialect and
+    /// treat `infer` as that default.
+    #[serde(default, rename = "reasoning-format", alias = "reasoning_format")]
+    pub reasoning_format: Option<String>,
+    /// Whether Responses encrypted replay also requires the minting model.
+    ///
+    /// Defaults to `true`, because OpenAI binds a blob to the model that
+    /// produced it. An operator whose provider accepts a signature across
+    /// models can opt out.
+    #[serde(
+        default = "default_reasoning_model_check",
+        rename = "reasoning-model-check",
+        alias = "reasoning_model_check"
+    )]
+    pub reasoning_model_check: bool,
     /// The total upstream request timeout, in seconds.
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: u64,
@@ -162,6 +181,8 @@ impl Default for Upstream {
             kind: default_kind(),
             base_url: default_base_url(),
             api_key: None,
+            reasoning_format: None,
+            reasoning_model_check: default_reasoning_model_check(),
             timeout_secs: default_timeout_secs(),
             connect_timeout_secs: default_connect_timeout_secs(),
             retry_attempts: default_retry_attempts(),
@@ -217,6 +238,10 @@ fn default_retry_attempts() -> u32 {
 
 fn default_retry_backoff_ms() -> u64 {
     250
+}
+
+fn default_reasoning_model_check() -> bool {
+    true
 }
 
 /// Model catalog settings for the optional `GET /v1/models` extension.
@@ -607,6 +632,28 @@ impl Config {
                     message: "upstream names may not be '.' or '..'".to_owned(),
                 });
             }
+            if let Some(format) = &self.upstreams[name].reasoning_format {
+                let field = format!("upstreams.{name}.reasoning-format");
+                if format.trim().is_empty() {
+                    return Err(ConfigError::Invalid {
+                        field,
+                        message: "reasoning-format may not be empty".to_owned(),
+                    });
+                }
+                if format.chars().count() > 64 {
+                    return Err(ConfigError::Invalid {
+                        field,
+                        message: "reasoning-format may be at most 64 characters".to_owned(),
+                    });
+                }
+                if format == "unknown" {
+                    return Err(ConfigError::Invalid {
+                        field,
+                        message: "reasoning-format \"unknown\" is reserved for raw-only replay"
+                            .to_owned(),
+                    });
+                }
+            }
         }
         if !self.server.default_model.is_empty() {
             match crate::routing::split_model(
@@ -814,6 +861,48 @@ mod tests {
             config.upstreams["claude"].anthropic_cache_control,
             CacheControl::Off
         );
+    }
+
+    #[test]
+    fn reasoning_format_and_model_check_are_configurable() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstreams.openai]
+            kind = "openai-responses"
+            reasoning-format = "bedrock-openai-responses-v1"
+            reasoning-model-check = false
+            "#,
+        )
+        .expect("config");
+        let upstream = &config.upstreams["openai"];
+        assert_eq!(
+            upstream.reasoning_format.as_deref(),
+            Some("bedrock-openai-responses-v1")
+        );
+        assert!(!upstream.reasoning_model_check);
+
+        let config: Config = toml::from_str("[upstreams.openai]\n").expect("config");
+        let upstream = &config.upstreams["openai"];
+        assert!(upstream.reasoning_format.is_none());
+        assert!(upstream.reasoning_model_check);
+    }
+
+    #[test]
+    fn rejects_invalid_reasoning_formats() {
+        for value in ["", "unknown", &"x".repeat(65)] {
+            let config: Config = toml::from_str(&format!(
+                "[upstreams.openai]\nreasoning-format = {value:?}\n"
+            ))
+            .expect("config");
+            assert!(
+                matches!(
+                    config.validate(),
+                    Err(ConfigError::Invalid { field, .. })
+                        if field == "upstreams.openai.reasoning-format"
+                ),
+                "{value:?} must be rejected"
+            );
+        }
     }
 
     #[test]

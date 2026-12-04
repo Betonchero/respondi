@@ -30,9 +30,9 @@ pub struct Assembler {
     pricing: Option<Pricing>,
     finish: Option<Finish>,
     terminal: bool,
-    /// The static dialect of the upstream producing this stream, if it has
-    /// one. Used as a fallback; a per-item `Event::ReasoningFormat` wins.
-    reasoning_format: Option<&'static str>,
+    /// The fixed dialect of the upstream producing this stream, if it has one.
+    /// Used as a fallback; a per-item `Event::ReasoningFormat` wins.
+    reasoning_format: Option<String>,
 }
 
 struct ReasoningState {
@@ -76,7 +76,7 @@ impl Assembler {
         created_at: i64,
         request: CreateResponseBody,
         pricing: Option<Pricing>,
-        reasoning_format: Option<&'static str>,
+        reasoning_format: Option<String>,
     ) -> Self {
         Self {
             response_id: response_id.into(),
@@ -289,7 +289,7 @@ impl Assembler {
         let item_id = id
             .filter(|id| !id.is_empty())
             .unwrap_or_else(ids::reasoning_id);
-        let format = self.reasoning_format.map(str::to_owned);
+        let format = self.reasoning_format.clone();
         let item = ItemField::Reasoning {
             id: item_id.clone(),
             content: None,
@@ -846,7 +846,7 @@ pub fn assemble(
     created_at: i64,
     request: CreateResponseBody,
     pricing: Option<Pricing>,
-    reasoning_format: Option<&'static str>,
+    reasoning_format: Option<String>,
 ) -> impl Stream<Item = StreamingEvent> + Send {
     let mut assembler = Assembler::new(
         response_id,

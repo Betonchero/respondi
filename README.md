@@ -128,20 +128,24 @@ The OpenAI Responses adapter (`kind = "openai-responses"`) is stateless: it
 sends the full input with `store: false` and never relies on OpenAI's stored
 responses. `instructions`, flat function tools, `tool_choice`, sampling,
 `text.format`, `reasoning.effort`, metadata, `safety_identifier`, and
-`prompt_cache_key` map to the Responses fields. Reasoning items keep the
-upstream dialect verbatim in `format` (OpenRouter may say
-`bedrock-openai-responses-v1`, Anthropic `anthropic-claude-v1`, or `unknown`)
-and carry the model that minted them in the `model` gateway extension. The
-adapter replays raw traces (`reasoning_text`) to any model, and replays
-`encrypted_content` only when `format` is a known dialect and `model` is the
-target model, so a blob never reaches a sibling model behind an aggregator.
-`format: "unknown"` is raw-only. A blob-only item (as GPT returns, with
-`content: null` and no summary) still replays, and a dialect is inferred from a
-blob only when the blob is the sole representation. A placeholder blob next to a
-raw trace (DeepSeek sends `<response_id>-0`) is dropped, not replayed. Ask for
-`include: ["reasoning.encrypted_content"]` to receive the blob; OpenRouter's
-`signature` is accepted as an alias. The summary is a display view and is
-never replayed. The adapter rejects non-zero `top_logprobs` and
+`prompt_cache_key` map to the Responses fields.
+
+Reasoning items are labelled by `upstreams.<name>.reasoning-format`. Unset, the
+default, replays only raw traces and drops encrypted state. `infer` keeps the
+OpenRouter-style behavior: preserve the upstream dialect verbatim in `format`
+(`bedrock-openai-responses-v1`), infer one only when the blob is the sole
+representation, and drop both `format: "unknown"` and a placeholder blob next
+to a raw trace (DeepSeek sends `<response_id>-0`). Any other value is a fixed
+dialect: the adapter stamps it on decode, ignores the provider's own `format`,
+and replays a blob only when it matches. Every mode carries the minting model in
+the `model` gateway extension, and encrypted replay requires it to equal the
+target unless `reasoning-model-check = false` (default `true`), so a blob never
+reaches a sibling model behind an aggregator. Raw traces replay to any model;
+the summary is a display view and is never replayed. Under `infer`, a blob-only
+item (as GPT returns, with `content: null` and no summary) still replays. With
+`store: false` OpenAI returns `encrypted_content` by default; `include:
+["reasoning.encrypted_content"]` remains a compatibility alias. OpenRouter's
+`signature` is accepted as an alias. The adapter rejects non-zero `top_logprobs` and
 `include: ["message.output_text.logprobs"]` with `invalid_request`, and it
 rejects `background`, `allowed_tools`, item references, video, and file URLs.
 `text.verbosity`, `reasoning.summary`, `service_tier`, and `truncation` are
@@ -523,21 +527,25 @@ These are gateway extensions, not part of OpenResponses compliance.
   model. A raw id shared by several upstreams has no unambiguous price.
 - A reasoning item may carry `format`, naming the dialect that produced its
   `encrypted_content`, and `model`, naming the model that minted it. Both are
-  gateway extensions. Raw traces (`content`) are replayed to any model. An
-  adapter replays a provider blob only when `format` names a known dialect and
-  `model` equals the target model; `format: "unknown"` is raw-only. Because the
+  gateway extensions. Raw traces (`content`) are replayed to any model.
+  `upstreams.<name>.reasoning-format` controls encrypted state for the OpenAI
+  Responses adapter: unset (the default) drops it, `infer` keeps a known
+  per-item dialect and drops `format: "unknown"`, and any other value is a fixed
+  dialect that the adapter stamps and matches. `reasoning-model-check` defaults
+  to `true`, so the minting `model` must also equal the target; because the
   blob is tied to its model, it never reaches a sibling model behind an
   aggregator, and the raw trace still survives when the blob is dropped.
-  `signature` is accepted on input as an alias for `encrypted_content`. The
-  OpenAI Chat adapter is text-only and never replays encrypted reasoning; it
-  replays raw traces as `assistant.reasoning_content`, the field every
-  OpenAI-compatible reasoning provider reads (DeepSeek, vLLM, NVIDIA NIM,
-  SGLang) and OpenRouter's alias too. The Anthropic adapter resends the thinking
-  text with its signature, the Gemini adapter needs only the thought signature
-  (its summary is optional), and the OpenAI Responses adapter resends raw
-  `reasoning_text` broadly and `encrypted_content` only to the model and
-  dialect that minted it. A vendor needing another spelling can rewrite the
-  body with a jq `request_transforms` script.
+  Anthropic and Gemini (or a compatible gateway) accept `reasoning-format` as
+  an override but keep their existing format-only replay. `signature` is accepted
+  on input as an alias for `encrypted_content`. The OpenAI Chat adapter is
+  text-only and never replays encrypted reasoning; it replays raw traces as
+  `assistant.reasoning_content`, the field every OpenAI-compatible reasoning
+  provider reads (DeepSeek, vLLM, NVIDIA NIM, SGLang) and OpenRouter's alias
+  too. The Anthropic adapter resends the thinking text with its signature, the
+  Gemini adapter needs only the thought signature (its summary is optional), and
+  the OpenAI Responses adapter resends raw `reasoning_text` broadly and
+  `encrypted_content` only under the configured policy. A vendor needing another
+  spelling can rewrite the body with a jq `request_transforms` script.
 
 ## Compliance
 

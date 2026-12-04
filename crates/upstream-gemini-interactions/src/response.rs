@@ -61,15 +61,25 @@ pub(crate) struct ErrorBody {
 
 /// Decode a successful Interactions response.
 pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamError> {
+    decode_with(bytes, fallback_model, crate::REASONING_FORMAT)
+}
+
+/// Decode an Interactions response with a reasoning dialect.
+pub fn decode_with(
+    bytes: &[u8],
+    fallback_model: &str,
+    reasoning_format: &str,
+) -> Result<Response, UpstreamError> {
     let interaction: Interaction = serde_json::from_slice(bytes).map_err(|error| {
         UpstreamError::Protocol(format!("invalid interaction response: {error}"))
     })?;
-    decode_interaction(interaction, fallback_model)
+    decode_interaction(interaction, fallback_model, reasoning_format)
 }
 
 pub(crate) fn decode_interaction(
     interaction: Interaction,
     fallback_model: &str,
+    reasoning_format: &str,
 ) -> Result<Response, UpstreamError> {
     let mut items = Vec::new();
     let mut saw_tool_call = false;
@@ -91,7 +101,7 @@ pub(crate) fn decode_interaction(
                     content: Vec::new(),
                     summary,
                     encrypted_content: step.signature,
-                    format: Some(crate::REASONING_FORMAT.to_owned()),
+                    format: Some(reasoning_format.to_owned()),
                     model: None,
                 }));
             }

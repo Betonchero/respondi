@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod convert;
 pub mod error;
 pub mod ids;
+pub mod reasoning;
 pub mod transforms;
 pub mod upstream;
 
@@ -21,10 +22,11 @@ pub use catalog::{
     normalize_upstream, usage_cost_usd,
 };
 pub use error::{ConvertError, UpstreamError};
+pub use reasoning::ReasoningFormat;
 pub use transforms::{
     ModelTransforms, RawTransforms, Transform, TransformConfig, TransformError, Transforms,
 };
 pub use upstream::{EventStream, Upstream};
 
 /// The core format revision, bumped when the trait surface changes.
-pub const CORE_VERSION: u32 = 1;
+pub const CORE_VERSION: u32 = 2;

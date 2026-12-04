@@ -19,13 +19,14 @@ pub trait Upstream: Send + Sync {
         ""
     }
 
-    /// The default reasoning `format` this upstream stamps on encrypted
+    /// The fixed reasoning `format` this upstream stamps on encrypted
     /// reasoning.
     ///
-    /// A fallback for adapters whose dialect is fixed. An adapter that learns
-    /// the dialect per item (one host can serve several vendors) returns `None`
-    /// and reports it with `Event::ReasoningFormat` instead.
-    fn reasoning_format(&self) -> Option<&'static str> {
+    /// A fallback for adapters whose dialect is fixed and configured. An
+    /// adapter that learns the dialect per item (one host can serve several
+    /// vendors), or disables encrypted reasoning, returns `None` and reports a
+    /// format with `Event::ReasoningFormat` only when it has one.
+    fn reasoning_format(&self) -> Option<&str> {
         None
     }
 

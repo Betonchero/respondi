@@ -40,6 +40,7 @@ impl AnthropicMessages {
         crate::request::Options {
             version: self.config.version.as_str(),
             cache_control: self.config.cache_control,
+            reasoning_format: self.config.reasoning_format.as_str(),
         }
     }
 
@@ -109,8 +110,8 @@ impl Upstream for AnthropicMessages {
         &self.config.default_model
     }
 
-    fn reasoning_format(&self) -> Option<&'static str> {
-        Some(crate::REASONING_FORMAT)
+    fn reasoning_format(&self) -> Option<&str> {
+        Some(self.config.reasoning_format.as_str())
     }
 
     async fn complete(&self, request: Request) -> Result<Response, UpstreamError> {
@@ -136,7 +137,7 @@ impl Upstream for AnthropicMessages {
             return Err(crate::response::decode_error(status.as_u16(), &bytes));
         }
 
-        crate::response::decode(&bytes, &model)
+        crate::response::decode_with(&bytes, &model, &self.config.reasoning_format)
     }
 
     async fn stream(&self, request: Request) -> Result<EventStream, UpstreamError> {

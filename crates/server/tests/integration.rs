@@ -286,6 +286,9 @@ fn state_for(base_url: String, kind: &str) -> AppState {
                 kind: kind.to_owned(),
                 base_url,
                 api_key: Some("test-key".to_owned()),
+                // These round-trip tests exercise the opt-in OpenRouter-style
+                // behavior; the default is raw-only.
+                reasoning_format: (kind == "openai-responses").then(|| "infer".to_owned()),
                 ..Default::default()
             },
         )]),

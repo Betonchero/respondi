@@ -165,7 +165,7 @@ async fn create_response(
             created_at,
             request,
             pricing,
-            route.upstream.reasoning_format(),
+            route.upstream.reasoning_format().map(str::to_owned),
         )
         .then(move |mut event| {
             let store = store.clone();

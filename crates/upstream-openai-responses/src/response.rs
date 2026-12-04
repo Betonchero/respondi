@@ -1,6 +1,6 @@
 //! Decoding OpenAI Responses payloads into neutral responses.
 
-use respondi_core::UpstreamError;
+use respondi_core::{ReasoningFormat, UpstreamError};
 use respondi_ir::{Finish, Item, Message, Part, Reasoning, Response, Role, ToolCall, Usage};
 use serde::Deserialize;
 
@@ -101,7 +101,19 @@ pub(crate) struct ErrorBody {
 }
 
 /// Decode a successful OpenAI Responses response.
+///
+/// Encrypted reasoning is dropped; only raw traces are decoded. Use
+/// [`decode_with`] to select a different reasoning policy.
 pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamError> {
+    decode_with(bytes, fallback_model, &ReasoningFormat::default())
+}
+
+/// Decode a successful OpenAI Responses response with a reasoning policy.
+pub fn decode_with(
+    bytes: &[u8],
+    fallback_model: &str,
+    reasoning_format: &ReasoningFormat,
+) -> Result<Response, UpstreamError> {
     let payload: ResponseEnvelope = serde_json::from_slice(bytes).map_err(|error| {
         UpstreamError::Protocol(format!("invalid OpenAI Responses response: {error}"))
     })?;
@@ -132,18 +144,26 @@ pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamEr
                 let encrypted = encrypted_content
                     .or(signature)
                     .filter(|value| !value.is_empty());
-                // Infer a dialect only when the blob is the sole representation.
-                // A raw trace is a complete substitute, and without a claimed
-                // dialect the blob may be a placeholder (DeepSeek sends
-                // `<response_id>-0` alongside its raw trace).
-                let format = format.filter(|value| !value.is_empty()).or_else(|| {
-                    (encrypted.is_some() && content.is_empty())
-                        .then(|| crate::REASONING_FORMAT.to_owned())
-                });
-                // Drop a blob the item cannot carry: no named dialect, or an
-                // explicit `unknown`. The raw trace (if any) still replays.
-                let known = format.as_deref().is_some_and(|format| format != "unknown");
-                let encrypted = encrypted.filter(|_| known);
+                let (format, encrypted) = match reasoning_format {
+                    ReasoningFormat::Disabled => (None, None),
+                    ReasoningFormat::Infer => {
+                        // Infer a dialect only when the blob is the sole
+                        // representation. A raw trace is a complete
+                        // substitute, and without a claimed dialect the blob
+                        // may be a placeholder (DeepSeek sends
+                        // `<response_id>-0` alongside its raw trace).
+                        let format = format.filter(|value| !value.is_empty()).or_else(|| {
+                            (encrypted.is_some() && content.is_empty())
+                                .then(|| crate::REASONING_FORMAT.to_owned())
+                        });
+                        // Drop a blob the item cannot carry: no named dialect,
+                        // or an explicit `unknown`. The raw trace (if any)
+                        // still replays.
+                        let known = format.as_deref().is_some_and(|format| format != "unknown");
+                        (format, encrypted.filter(|_| known))
+                    }
+                    ReasoningFormat::Fixed(value) => (Some(value.clone()), encrypted),
+                };
                 if summary.is_empty() && content.is_empty() && encrypted.is_none() {
                     continue;
                 }

@@ -1,6 +1,6 @@
 //! Encoding neutral requests as OpenAI Responses payloads.
 
-use respondi_core::UpstreamError;
+use respondi_core::{ReasoningFormat, UpstreamError};
 use respondi_ir::{
     Compaction, Item, Message, Part, Reasoning, Request, Role, TextFormat, Tool, ToolCall,
     ToolChoice, ToolMode, ToolOutput,
@@ -8,14 +8,32 @@ use respondi_ir::{
 use serde_json::{Map, Value, json};
 
 /// Encode a neutral request as an OpenAI Responses JSON body.
+///
+/// Encrypted reasoning is dropped; only raw traces replay. Use
+/// [`encode_with`] to select a different reasoning policy.
 pub fn encode(request: &Request, model: &str) -> Result<Value, UpstreamError> {
+    encode_with(request, model, &ReasoningFormat::default(), true)
+}
+
+/// Encode a neutral request with an explicit reasoning policy.
+pub fn encode_with(
+    request: &Request,
+    model: &str,
+    reasoning_format: &ReasoningFormat,
+    reasoning_model_check: bool,
+) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
     let mut body = Map::new();
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     body.insert(
         "input".to_owned(),
-        Value::Array(encode_input(&request.input, model)?),
+        Value::Array(encode_input(
+            &request.input,
+            model,
+            reasoning_format,
+            reasoning_model_check,
+        )?),
     );
     body.insert("stream".to_owned(), Value::Bool(request.stream));
     body.insert("store".to_owned(), Value::Bool(false));
@@ -147,13 +165,20 @@ fn encode_include(include: &[String]) -> Result<Vec<Value>, UpstreamError> {
     Ok(encoded)
 }
 
-fn encode_input(items: &[Item], model: &str) -> Result<Vec<Value>, UpstreamError> {
+fn encode_input(
+    items: &[Item],
+    model: &str,
+    reasoning_format: &ReasoningFormat,
+    reasoning_model_check: bool,
+) -> Result<Vec<Value>, UpstreamError> {
     let mut encoded = Vec::new();
     for item in items {
         match item {
             Item::Message(message) => encoded.push(encode_message(message)?),
             Item::Reasoning(reasoning) => {
-                if let Some(value) = encode_reasoning(reasoning, model) {
+                if let Some(value) =
+                    encode_reasoning(reasoning, model, reasoning_format, reasoning_model_check)
+                {
                     encoded.push(value);
                 }
             }
@@ -281,7 +306,12 @@ fn encode_file(
     Ok(Value::Object(file))
 }
 
-fn encode_reasoning(reasoning: &Reasoning, model: &str) -> Option<Value> {
+fn encode_reasoning(
+    reasoning: &Reasoning,
+    model: &str,
+    reasoning_format: &ReasoningFormat,
+    reasoning_model_check: bool,
+) -> Option<Value> {
     // A raw trace is safe for any model, so it is replayed broadly. The
     // summary is a display view, never a trace: it is never sent back.
     let content: Vec<&String> = reasoning
@@ -290,14 +320,10 @@ fn encode_reasoning(reasoning: &Reasoning, model: &str) -> Option<Value> {
         .filter(|text| !text.is_empty())
         .collect();
 
-    // A blob is only meaningful to the model and dialect that minted it. An
-    // explicit `unknown` dialect, or a blob with no model provenance, means
-    // raw traces only.
-    let replayable = reasoning
-        .format
-        .as_deref()
-        .is_some_and(|format| format != "unknown")
-        && reasoning.model.as_deref() == Some(model);
+    // A blob is only meaningful to the dialect that minted it, and by default
+    // only to the exact model. An absent or mismatched dialect drops it.
+    let replayable = reasoning_format.accepts(reasoning.format.as_deref())
+        && (!reasoning_model_check || reasoning.model.as_deref() == Some(model));
     let blob = reasoning
         .encrypted_content
         .as_deref()

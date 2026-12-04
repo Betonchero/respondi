@@ -25,7 +25,7 @@ async fn collect_with_pricing_and_format(
         1_700_000_000,
         request(),
         pricing,
-        reasoning_format,
+        reasoning_format.map(str::to_owned),
     )
     .collect()
     .await

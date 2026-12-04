@@ -134,8 +134,13 @@ renames or removal. Never add a new client-facing cache API.
   opaque blob bound to the provider that minted it. A reasoning item carries an
   optional `format` naming that provider (`anthropic-claude-v1`,
   `google-gemini-v1`); an adapter replays a blob only on an exact match and
-  drops it otherwise. Never replay a summary as a raw trace, and never replay
-  encrypted reasoning through `openai-chat`, which is text-only. An adapter
+  drops it otherwise. For the OpenAI Responses adapter,
+  `upstreams.<name>.reasoning-format` selects the policy: unset drops encrypted
+  state, `infer` keeps per-item detection, and any other value is a fixed
+  dialect stamped and matched verbatim. `reasoning-model-check` (default `true`)
+  additionally requires the minting `model` to match before replay. Never replay
+  a summary as a raw trace, and never replay encrypted reasoning through
+  `openai-chat`, which is text-only. An adapter
   that replays its own signature may resend the summary that came with it:
   Anthropic pairs it with the signature as `thinking` text, while Gemini's
   `summary` is optional and needs no pairing. Resend Anthropic's thinking text

@@ -219,6 +219,57 @@ fn drops_reasoning_encrypted_for_another_dialect() {
 }
 
 #[test]
+fn honours_a_configured_reasoning_format_override() {
+    let payload = json!({
+        "id": "int_1",
+        "model": "gemini-upstream",
+        "status": "requires_action",
+        "steps": [
+            {"type": "thought", "signature": "sig_1", "summary": [{"type": "text", "text": "plan"}]},
+            {"type": "function_call", "id": "call_1", "name": "lookup", "arguments": {"q": "x"}}
+        ]
+    });
+
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "fallback",
+        "custom-gemini-v1",
+    )
+    .expect("decode");
+    let Item::Reasoning(reasoning) = &decoded.items[0] else {
+        panic!("expected reasoning");
+    };
+    assert_eq!(reasoning.format.as_deref(), Some("custom-gemini-v1"));
+
+    let request = Request {
+        input: vec![
+            Item::Message(Message {
+                role: Role::User,
+                parts: vec![Part::Text("hello".to_owned())],
+                phase: None,
+            }),
+            Item::Reasoning(reasoning.clone()),
+            Item::ToolCall(ToolCall {
+                id: None,
+                call_id: "call_1".to_owned(),
+                name: "lookup".to_owned(),
+                arguments: "{\"q\":\"x\"}".to_owned(),
+            }),
+        ],
+        ..base_request()
+    };
+    let encoded =
+        request::encode_with(&request, "gemini-test", "custom-gemini-v1").expect("encode");
+    let steps = encoded["input"].as_array().expect("steps");
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["type"] == "thought" && step["signature"] == "sig_1"),
+        "the override must authorize the thought signature: {steps:?}"
+    );
+}
+
+#[test]
 fn splits_data_urls_into_data_and_mime_type() {
     let request = Request {
         input: vec![Item::Message(Message {
@@ -606,6 +657,7 @@ fn client_with(base_url: String, timeout: Duration, retry_attempts: u32) -> Gemi
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gemini-default".to_owned(),
+        reasoning_format: respondi_upstream_gemini_interactions::REASONING_FORMAT.to_owned(),
         timeout,
         connect_timeout: Duration::from_secs(2),
         retry_attempts,
@@ -624,6 +676,7 @@ fn client_with_transforms(
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gemini-default".to_owned(),
+        reasoning_format: respondi_upstream_gemini_interactions::REASONING_FORMAT.to_owned(),
         timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(2),
         retry_attempts: 0,

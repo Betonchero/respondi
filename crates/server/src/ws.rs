@@ -233,7 +233,7 @@ async fn handle_text_frame(
         created_at,
         request,
         pricing,
-        route.upstream.reasoning_format(),
+        route.upstream.reasoning_format().map(str::to_owned),
     ));
 
     loop {

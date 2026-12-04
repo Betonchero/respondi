@@ -92,7 +92,12 @@ impl Upstream for OpenAiResponses {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model)?;
+        let payload = crate::request::encode_with(
+            &request,
+            &model,
+            &self.config.reasoning_format,
+            self.config.reasoning_model_check,
+        )?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
@@ -116,7 +121,7 @@ impl Upstream for OpenAiResponses {
             return Err(crate::response::decode_error(status.as_u16(), &bytes));
         }
 
-        crate::response::decode(&bytes, &model)
+        crate::response::decode_with(&bytes, &model, &self.config.reasoning_format)
     }
 
     async fn stream(&self, request: Request) -> Result<EventStream, UpstreamError> {
@@ -124,7 +129,12 @@ impl Upstream for OpenAiResponses {
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
-        let payload = crate::request::encode(&request, &model)?;
+        let payload = crate::request::encode_with(
+            &request,
+            &model,
+            &self.config.reasoning_format,
+            self.config.reasoning_model_check,
+        )?;
         let payload = self.transforms.apply(&model, payload)?;
 
         let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
@@ -152,7 +162,7 @@ impl Upstream for OpenAiResponses {
         }
 
         let data = crate::stream::data_stream(response.bytes_stream());
-        let events = crate::stream::event_stream(data);
+        let events = crate::stream::event_stream(data, self.config.reasoning_format.clone());
         let start = stream::once(future::ready(Ok::<Event, UpstreamError>(Event::Start)));
 
         Ok(Box::pin(start.chain(events)))

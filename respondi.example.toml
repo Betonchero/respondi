@@ -69,6 +69,19 @@ api_key = "env:OPENAI_API_KEY"
 # kind = "anthropic-messages"
 # base_url = "https://openrouter.ai/api/v1"
 # api_key = "env:OPENROUTER_API_KEY"
+# How encrypted reasoning is labelled and replayed. For `openai-responses`,
+# unset (the default) replays raw traces only and drops encrypted state;
+# `infer` keeps the OpenRouter-style per-item dialect and is the escape hatch
+# for an existing setup that relied on implicit detection; any other value is a
+# fixed dialect the adapter stamps on decode and matches on replay. For
+# `anthropic-messages` and `gemini-interactions`, unset uses the adapter's own
+# dialect and any other value overrides it.
+# reasoning-format = "infer"
+# Require the minting model to match before replaying encrypted Responses
+# reasoning. Defaults to true; leave it on for OpenAI, which binds a blob to
+# the model that produced it. Set false only for a provider that accepts a
+# signature across models.
+# reasoning-model-check = true
 # Anthropic Messages only. The `anthropic-version` header. It pins the API
 # contract, not the features: a version only adds optional inputs, so newer
 # capabilities work under an older one. `2026-10-21` and later removed the

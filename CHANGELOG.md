@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `upstreams.<name>.reasoning-format` selects how the OpenAI Responses adapter
+  labels and replays encrypted reasoning: unset (the default) keeps raw traces
+  only, `infer` keeps the OpenRouter-style per-item detection, and any other
+  value is a fixed dialect stamped and matched verbatim. Anthropic Messages and
+  Gemini Interactions accept it as an override of their built-in dialect.
+- `upstreams.<name>.reasoning-model-check` (default `true`) requires the minting
+  model to match before encrypted Responses reasoning is replayed.
+
+### Changed
+
+- **Behavior change:** the OpenAI Responses adapter no longer replays encrypted
+  reasoning by default. It now drops `encrypted_content` and any provider
+  `format`, keeps raw `reasoning_text`, and requires
+  `reasoning-format = "infer"` to restore the previous OpenRouter-style
+  detection and replay. A fixed `reasoning-format` replays matching blobs
+  without inferring from the payload.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

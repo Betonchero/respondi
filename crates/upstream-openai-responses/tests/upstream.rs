@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use respondi_core::{TransformConfig, Upstream, UpstreamError};
+use respondi_core::{ReasoningFormat, TransformConfig, Upstream, UpstreamError};
 use respondi_ir::{
     Event, Finish, Item, Message, Part, Reasoning, ReasoningEffort, Request, Role, TextFormat,
     Tool, ToolCall, ToolChoice, ToolMode, ToolOutput, Usage,
@@ -107,7 +107,13 @@ fn encodes_a_full_responses_request() {
         ..base_request()
     };
 
-    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let encoded = request::encode_with(
+        &request,
+        "gpt-test",
+        &ReasoningFormat::Fixed("openai-responses-v1".to_owned()),
+        true,
+    )
+    .expect("encode");
 
     assert_eq!(encoded["model"], "gpt-test");
     assert_eq!(encoded["stream"], true);
@@ -200,7 +206,8 @@ fn replays_raw_traces_to_any_model_but_a_blob_only_to_its_own() {
         ..base_request()
     };
 
-    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let encoded =
+        request::encode_with(&request, "gpt-test", &ReasoningFormat::Infer, true).expect("encode");
     let input = encoded["input"].as_array().expect("input");
 
     assert_eq!(input.len(), 4);
@@ -230,7 +237,8 @@ fn drops_reasoning_with_no_replayable_content() {
         ..base_request()
     };
 
-    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    let encoded =
+        request::encode_with(&request, "gpt-test", &ReasoningFormat::Infer, true).expect("encode");
     assert_eq!(encoded["input"], json!([]));
 }
 
@@ -324,7 +332,12 @@ fn decodes_text_tool_calls_usage_and_finish() {
         }
     });
 
-    let decoded = response::decode(payload.to_string().as_bytes(), "fallback").expect("decode");
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "fallback",
+        &ReasoningFormat::Infer,
+    )
+    .expect("decode");
 
     assert_eq!(decoded.id.as_deref(), Some("resp_1"));
     assert_eq!(decoded.model, "gpt-4o");
@@ -373,7 +386,12 @@ fn preserves_upstream_dialect_and_reads_the_signature_alias() {
         }]
     });
 
-    let decoded = response::decode(payload.to_string().as_bytes(), "gpt-test").expect("decode");
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "gpt-test",
+        &ReasoningFormat::Infer,
+    )
+    .expect("decode");
     let Item::Reasoning(reasoning) = &decoded.items[0] else {
         panic!("expected reasoning")
     };
@@ -403,8 +421,12 @@ fn keeps_an_explicit_unknown_dialect() {
         }]
     });
 
-    let decoded =
-        response::decode(payload.to_string().as_bytes(), "deepseek-flash").expect("decode");
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "deepseek-flash",
+        &ReasoningFormat::Infer,
+    )
+    .expect("decode");
     let Item::Reasoning(reasoning) = &decoded.items[0] else {
         panic!("expected reasoning")
     };
@@ -428,8 +450,12 @@ fn drops_a_dummy_blob_when_a_raw_trace_exists() {
         }]
     });
 
-    let decoded =
-        response::decode(payload.to_string().as_bytes(), "deepseek-flash").expect("decode");
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "deepseek-flash",
+        &ReasoningFormat::Infer,
+    )
+    .expect("decode");
     let Item::Reasoning(reasoning) = &decoded.items[0] else {
         panic!("expected reasoning")
     };
@@ -444,7 +470,8 @@ fn drops_a_dummy_blob_when_a_raw_trace_exists() {
         input: vec![Item::Reasoning(reasoning.clone())],
         ..base_request()
     };
-    let encoded = request::encode(&request, "deepseek-flash").expect("encode");
+    let encoded = request::encode_with(&request, "deepseek-flash", &ReasoningFormat::Infer, true)
+        .expect("encode");
     assert_eq!(encoded["input"][0]["content"][0]["text"], "raw");
     assert!(encoded["input"][0].get("encrypted_content").is_none());
 }
@@ -462,8 +489,12 @@ fn missing_format_with_a_raw_trace_round_trips() {
         }]
     });
 
-    let decoded =
-        response::decode(payload.to_string().as_bytes(), "deepseek-flash").expect("decode");
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "deepseek-flash",
+        &ReasoningFormat::Infer,
+    )
+    .expect("decode");
     let Item::Reasoning(reasoning) = &decoded.items[0] else {
         panic!("expected reasoning")
     };
@@ -476,7 +507,8 @@ fn missing_format_with_a_raw_trace_round_trips() {
         input: vec![Item::Reasoning(reasoning.clone())],
         ..base_request()
     };
-    let encoded = request::encode(&request, "deepseek-flash").expect("encode");
+    let encoded = request::encode_with(&request, "deepseek-flash", &ReasoningFormat::Infer, true)
+        .expect("encode");
     assert_eq!(encoded["input"][0]["content"][0]["text"], "raw");
     assert!(encoded["input"][0].get("encrypted_content").is_none());
     assert!(encoded["input"][0].get("format").is_none());
@@ -614,7 +646,7 @@ fn stream_decoder_emits_tool_call_lifecycle() {
 
 #[test]
 fn stream_decoder_emits_reasoning_summary_and_signature() {
-    let mut decoder = ResponsesStreamDecoder::new();
+    let mut decoder = ResponsesStreamDecoder::new_with(ReasoningFormat::Infer);
     let added = decoder
         .on_data(
             r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
@@ -669,7 +701,7 @@ fn stream_decoder_emits_reasoning_summary_and_signature() {
 
 #[test]
 fn stream_decoder_drops_a_dummy_blob_with_a_raw_trace() {
-    let mut decoder = ResponsesStreamDecoder::new();
+    let mut decoder = ResponsesStreamDecoder::new_with(ReasoningFormat::Infer);
     decoder
         .on_data(
             r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
@@ -693,7 +725,7 @@ fn stream_decoder_drops_a_dummy_blob_with_a_raw_trace() {
 
 #[test]
 fn stream_decoder_infers_a_dialect_for_a_blob_without_a_raw_trace() {
-    let mut decoder = ResponsesStreamDecoder::new();
+    let mut decoder = ResponsesStreamDecoder::new_with(ReasoningFormat::Infer);
     decoder
         .on_data(
             r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
@@ -723,6 +755,145 @@ fn stream_decoder_infers_a_dialect_for_a_blob_without_a_raw_trace() {
 }
 
 #[test]
+fn default_disables_encrypted_replay_and_keeps_raw_text() {
+    let payload = json!({
+        "id": "resp_1",
+        "model": "gpt-upstream",
+        "status": "completed",
+        "output": [{
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [{"type": "summary_text", "text": "plan"}],
+            "content": [{"type": "reasoning_text", "text": "raw"}],
+            "format": "openai-responses-v1",
+            "encrypted_content": "sig_1"
+        }]
+    });
+
+    let decoded = response::decode(payload.to_string().as_bytes(), "gpt-test").expect("decode");
+    let Item::Reasoning(reasoning) = &decoded.items[0] else {
+        panic!("expected reasoning")
+    };
+    assert_eq!(reasoning.content, vec!["raw"]);
+    assert_eq!(reasoning.summary, vec!["plan"]);
+    assert!(reasoning.format.is_none());
+    assert!(reasoning.encrypted_content.is_none());
+
+    let request = Request {
+        input: vec![Item::Reasoning(reasoning.clone())],
+        ..base_request()
+    };
+    let encoded = request::encode(&request, "gpt-test").expect("encode");
+    assert_eq!(encoded["input"][0]["content"][0]["text"], "raw");
+    assert!(encoded["input"][0].get("encrypted_content").is_none());
+    assert!(encoded["input"][0].get("summary").is_none());
+}
+
+#[test]
+fn fixed_format_stamps_and_ignores_the_provider_dialect() {
+    let payload = json!({
+        "id": "resp_1",
+        "model": "gpt-upstream",
+        "status": "completed",
+        "output": [{
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [],
+            "content": [],
+            "format": "bedrock-openai-responses-v1",
+            "encrypted_content": "sig_1"
+        }]
+    });
+
+    let decoded = response::decode_with(
+        payload.to_string().as_bytes(),
+        "gpt-test",
+        &ReasoningFormat::Fixed("my-dialect".to_owned()),
+    )
+    .expect("decode");
+    let Item::Reasoning(reasoning) = &decoded.items[0] else {
+        panic!("expected reasoning")
+    };
+    assert_eq!(reasoning.format.as_deref(), Some("my-dialect"));
+    assert_eq!(reasoning.encrypted_content.as_deref(), Some("sig_1"));
+
+    let request = Request {
+        input: vec![Item::Reasoning(reasoning.clone())],
+        ..base_request()
+    };
+    let matching = request::encode_with(
+        &request,
+        "gpt-test",
+        &ReasoningFormat::Fixed("my-dialect".to_owned()),
+        true,
+    )
+    .expect("encode");
+    assert_eq!(matching["input"][0]["encrypted_content"], "sig_1");
+
+    let other = request::encode_with(
+        &request,
+        "gpt-test",
+        &ReasoningFormat::Fixed("other-dialect".to_owned()),
+        true,
+    )
+    .expect("encode");
+    assert_eq!(other["input"], json!([]));
+}
+
+#[test]
+fn encrypted_replay_can_ignore_the_minting_model() {
+    let reasoning = Reasoning {
+        encrypted_content: Some("sig_1".to_owned()),
+        format: Some("my-dialect".to_owned()),
+        model: Some("gpt-other".to_owned()),
+        ..Default::default()
+    };
+    let request = Request {
+        input: vec![Item::Reasoning(reasoning)],
+        ..base_request()
+    };
+
+    let checked = request::encode_with(
+        &request,
+        "gpt-test",
+        &ReasoningFormat::Fixed("my-dialect".to_owned()),
+        true,
+    )
+    .expect("encode");
+    assert_eq!(checked["input"], json!([]));
+
+    let unchecked = request::encode_with(
+        &request,
+        "gpt-test",
+        &ReasoningFormat::Fixed("my-dialect".to_owned()),
+        false,
+    )
+    .expect("encode");
+    assert_eq!(unchecked["input"][0]["encrypted_content"], "sig_1");
+}
+
+#[test]
+fn stream_decoder_default_drops_the_blob_but_keeps_raw_text() {
+    let mut decoder = ResponsesStreamDecoder::new();
+    decoder
+        .on_data(
+            r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_1","summary":[]}}"#,
+        )
+        .expect("added");
+    decoder
+        .on_data(
+            r#"{"type":"response.reasoning_text.delta","output_index":0,"item_id":"rs_1","content_index":0,"delta":"raw"}"#,
+        )
+        .expect("delta");
+    let done = decoder
+        .on_data(
+            r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_1","format":"openai-responses-v1","summary":[],"content":[],"encrypted_content":"sig_1"}}"#,
+        )
+        .expect("done");
+    assert_eq!(done, vec![Event::ReasoningEnd]);
+}
+
+#[test]
 fn stream_decoder_reports_error_events() {
     let mut decoder = ResponsesStreamDecoder::new();
     let error = decoder
@@ -743,6 +914,8 @@ fn client(base_url: String) -> OpenAiResponses {
         base_url,
         api_key: Some("test-key".to_owned()),
         default_model: "gpt-default".to_owned(),
+        reasoning_format: ReasoningFormat::default(),
+        reasoning_model_check: true,
         timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(2),
         retry_attempts: 0,
@@ -883,6 +1056,8 @@ async fn openrouter_smoke() {
         base_url: "https://openrouter.ai/api/v1".to_owned(),
         api_key: Some(api_key),
         default_model: model.clone(),
+        reasoning_format: ReasoningFormat::Infer,
+        reasoning_model_check: true,
         timeout: Duration::from_secs(60),
         connect_timeout: Duration::from_secs(10),
         retry_attempts: 1,

@@ -35,6 +35,11 @@ pub struct Config {
     pub api_key: Option<String>,
     /// The model used when a request omits one.
     pub default_model: String,
+    /// The reasoning dialect stamped on and accepted from thinking blocks.
+    ///
+    /// Defaults to the Anthropic dialect; an operator can override it when a
+    /// compatible gateway uses a different name.
+    pub reasoning_format: String,
     /// The `anthropic-version` value sent with every request.
     ///
     /// The version pins the API contract, not the features: within a version
@@ -64,6 +69,7 @@ impl Default for Config {
             base_url: DEFAULT_BASE_URL.to_owned(),
             api_key: None,
             default_model: DEFAULT_MODEL.to_owned(),
+            reasoning_format: crate::REASONING_FORMAT.to_owned(),
             version: ANTHROPIC_VERSION.to_owned(),
             cache_control: CacheControl::default(),
             timeout: Duration::from_secs(120),

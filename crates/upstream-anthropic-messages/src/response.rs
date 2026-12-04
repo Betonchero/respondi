@@ -119,15 +119,25 @@ pub(crate) struct ErrorBody {
 
 /// Decode a successful Messages response.
 pub fn decode(bytes: &[u8], fallback_model: &str) -> Result<Response, UpstreamError> {
+    decode_with(bytes, fallback_model, crate::REASONING_FORMAT)
+}
+
+/// Decode a Messages response with a reasoning dialect.
+pub fn decode_with(
+    bytes: &[u8],
+    fallback_model: &str,
+    reasoning_format: &str,
+) -> Result<Response, UpstreamError> {
     let message: MessageEnvelope = serde_json::from_slice(bytes).map_err(|error| {
         UpstreamError::Protocol(format!("invalid Anthropic message response: {error}"))
     })?;
-    decode_message(message, fallback_model)
+    decode_message(message, fallback_model, reasoning_format)
 }
 
 pub(crate) fn decode_message(
     message: MessageEnvelope,
     fallback_model: &str,
+    reasoning_format: &str,
 ) -> Result<Response, UpstreamError> {
     let mut items = Vec::new();
     let mut saw_tool_call = false;
@@ -176,7 +186,7 @@ pub(crate) fn decode_message(
                         vec![text]
                     },
                     encrypted_content: signature,
-                    format: Some(crate::REASONING_FORMAT.to_owned()),
+                    format: Some(reasoning_format.to_owned()),
                     model: None,
                 }));
             }
@@ -187,7 +197,7 @@ pub(crate) fn decode_message(
                         content: Vec::new(),
                         summary: Vec::new(),
                         encrypted_content: Some(redacted_content(&data)),
-                        format: Some(crate::REASONING_FORMAT.to_owned()),
+                        format: Some(reasoning_format.to_owned()),
                         model: None,
                     }));
                 }

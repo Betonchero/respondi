@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
   Gemini Interactions accept it as an override of their built-in dialect.
 - `upstreams.<name>.reasoning-model-check` (default `true`) requires the minting
   model to match before encrypted Responses reasoning is replayed.
+- The model detail drawer has a copy-id action for the qualified model id the
+  gateway serves.
 
 ### Changed
 
@@ -24,6 +26,14 @@ All notable changes to this project are documented here. The format follows
   `reasoning-format = "infer"` to restore the previous OpenRouter-style
   detection and replay. A fixed `reasoning-format` replays matching blobs
   without inferring from the payload.
+
+### Fixed
+
+- The dashboard closes an open detail drawer when the operator changes tabs, so
+  a model or request detail no longer leaks onto another page. An in-flight
+  request fetch that outlives its tab no longer opens a stale detail.
+- Catalog prices in the dashboard use three decimals, so a cache-read price
+  below one cent is no longer rounded to `$0.00`.
 
 ## [0.2.0] - 2026-12-03
 

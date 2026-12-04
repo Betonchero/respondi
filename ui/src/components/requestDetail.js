@@ -11,10 +11,12 @@ import {
   statusLabel,
   timeAgo,
 } from '../format.js';
+import { currentRoute } from '../router.js';
 import { openDrawer } from './drawer.js';
 import { toast } from './toast.js';
 
 export async function openRequest(activity) {
+  const route = currentRoute();
   let request = activity;
   try {
     const payload = await api(`/ui/api/requests/${encodeURIComponent(activity.id)}`);
@@ -22,6 +24,10 @@ export async function openRequest(activity) {
   } catch {
     // The ring may have dropped the entry; show the copy the list already has.
   }
+
+  // The fetch may outlive the tab that started it; never open a stale detail
+  // on the page the operator navigated to.
+  if (currentRoute() !== route) return;
 
   openDrawer({
     title: 'Call detail',

@@ -14,6 +14,7 @@ import {
   subscribe,
 } from './store.js';
 import { mainElement, renderShell, updateShell } from './components/shell.js';
+import { closeDrawer } from './components/drawer.js';
 import { renderFatal, renderUnlock } from './components/unlock.js';
 import { currentRoute, startRouter } from './router.js';
 import { renderOverview } from './pages/overview.js';
@@ -79,6 +80,10 @@ function showDashboard() {
 function renderRoute(route) {
   if (!shellReady) return;
 
+  // A detail belongs to the tab that opened it: navigating away closes it
+  // before the next page replaces the row that would restore focus.
+  closeDrawer();
+
   if (destroyPage) {
     destroyPage();
     destroyPage = null;
@@ -94,6 +99,7 @@ function renderRoute(route) {
 
 function showUnlock(message = '') {
   stopEvents();
+  closeDrawer();
   shellReady = false;
   if (destroyPage) {
     destroyPage();
@@ -121,6 +127,7 @@ function showUnlock(message = '') {
 
 function showFatal(error) {
   stopEvents();
+  closeDrawer();
   shellReady = false;
   if (destroyPage) {
     destroyPage();

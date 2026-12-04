@@ -1,8 +1,9 @@
 import { icon } from '../icons.js';
-import { compact, escapeHtml, number } from '../format.js';
+import { compact, copyText, escapeHtml, number } from '../format.js';
 import { store, subscribe } from '../store.js';
 import { pageHead } from '../components/shell.js';
 import { openDrawer } from '../components/drawer.js';
+import { toast } from '../components/toast.js';
 
 export function renderModels(container) {
   container.innerHTML = `
@@ -201,6 +202,7 @@ function openModel(model) {
   openDrawer({
     title: model.display_name || model.id,
     subtitle: model.id,
+    actions: `<button class="btn" type="button" data-copy-model>${icon('copy')} Copy id</button>`,
     body: `
       <dl class="detail">
         <dt>Vendor</dt><dd>${escapeHtml(model.producer || model.owned_by || '—')}</dd>
@@ -221,6 +223,16 @@ function openModel(model) {
       </dl>
       <p class="store__hint">Prices come from the catalog and are per million tokens. Unknown prices are left unknown.</p>
     `,
+    onMount: (root) => {
+      root.querySelector('[data-copy-model]')?.addEventListener('click', async () => {
+        try {
+          await copyText(model.id);
+          toast('Model id copied');
+        } catch {
+          toast('Could not copy');
+        }
+      });
+    },
   });
 }
 
@@ -286,10 +298,10 @@ function reasoningMarkup(model) {
 
 function priceCell(value) {
   if (value == null) return '<span class="price price__unknown">—</span>';
-  return `<span class="price">$${value.toFixed(2)}</span>`;
+  return `<span class="price">$${value.toFixed(3)}</span>`;
 }
 
 function priceDetail(value) {
   if (value == null) return 'unknown';
-  return `$${value.toFixed(2)} per million tokens`;
+  return `$${value.toFixed(3)} per million tokens`;
 }

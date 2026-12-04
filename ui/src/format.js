@@ -99,7 +99,7 @@ export function bytes(value) {
 
 export function price(value) {
   if (value == null) return '—';
-  return `$${value.toFixed(2)}`;
+  return `$${value.toFixed(3)}`;
 }
 
 export function modelLabel(activity) {

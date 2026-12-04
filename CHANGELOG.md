@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
   model to match before encrypted Responses reasoning is replayed.
 - The model detail drawer has a copy-id action for the qualified model id the
   gateway serves.
+- Dashboard dark mode. It follows the system preference until the operator uses
+  the spine's theme key, remembers an explicit light/dark choice, and applies it
+  before first paint with a same-origin bootstrap script.
 
 ### Changed
 

@@ -1,6 +1,13 @@
 import { icon } from '../icons.js';
 import { escapeHtml, number, uptime } from '../format.js';
 import { paths } from '../router.js';
+import {
+  applyTheme,
+  currentTheme,
+  setTheme,
+  storedTheme,
+  systemTheme,
+} from '../theme-mode.js';
 
 const navItems = [
   { route: 'overview', label: 'Overview', href: paths.overview },
@@ -33,6 +40,7 @@ export function renderShell(root, { onLock }) {
           <div class="spine__stat"><span>requests</span><strong id="stat-requests">—</strong></div>
           <div class="spine__stat"><span>errors</span><strong id="stat-errors">—</strong></div>
           <div class="spine__stat"><span>uptime</span><strong id="stat-uptime">—</strong></div>
+          <button class="btn btn--ghost btn--icon" id="theme" type="button" aria-label="Dark theme" aria-pressed="false">${icon('moon')}</button>
           <button class="btn btn--ghost btn--icon" id="lock" type="button" title="Lock dashboard" aria-label="Lock dashboard">${icon('lock')}</button>
         </div>
       </header>
@@ -67,6 +75,7 @@ export function renderShell(root, { onLock }) {
     errors: root.querySelector('#stat-errors'),
     uptime: root.querySelector('#stat-uptime'),
     lock: root.querySelector('#lock'),
+    theme: root.querySelector('#theme'),
     railStatus: root.querySelector('#rail-status'),
     railVersion: root.querySelector('#rail-version'),
     main: root.querySelector('#main'),
@@ -74,6 +83,7 @@ export function renderShell(root, { onLock }) {
   };
 
   els.lock.addEventListener('click', onLock);
+  bindTheme(els.theme);
 
   setInterval(() => {
     if (!lastState) return;
@@ -83,6 +93,36 @@ export function renderShell(root, { onLock }) {
 
 export function mainElement() {
   return els.main;
+}
+
+let themeMediaBound = false;
+
+function bindTheme(button) {
+  if (!button) return;
+  syncThemeKey(button);
+  button.addEventListener('click', () => {
+    setTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+    syncThemeKey(button);
+  });
+
+  if (themeMediaBound) return;
+  themeMediaBound = true;
+
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = () => {
+    if (storedTheme()) return;
+    applyTheme(systemTheme());
+    if (els.theme) syncThemeKey(els.theme);
+  };
+  if (media.addEventListener) media.addEventListener('change', onChange);
+  else media.addListener(onChange);
+}
+
+function syncThemeKey(button) {
+  const dark = currentTheme() === 'dark';
+  button.innerHTML = icon(dark ? 'sun' : 'moon');
+  button.setAttribute('aria-pressed', dark ? 'true' : 'false');
+  button.title = dark ? 'Switch to light theme' : 'Switch to dark theme';
 }
 
 export function updateShell(state, route) {

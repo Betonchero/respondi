@@ -19,13 +19,11 @@ const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <circle cx="16" cy="16" r="2.6" fill="#a3562f"/>
 </svg>`;
 
-const options = {
+const base = {
   absWorkingDir: root,
-  entryPoints: [resolve(root, 'src/main.js')],
   bundle: true,
   minify: !watch,
   sourcemap: false,
-  format: 'esm',
   target: ['es2020'],
   outdir: assets,
   entryNames: '[name]-[hash]',
@@ -36,39 +34,95 @@ const options = {
   write: true,
 };
 
-async function finalize(metafile) {
-  if (!metafile) return;
-  const outputs = Object.keys(metafile.outputs);
-  const js = outputs.find((output) => output.endsWith('.js'));
+const mainOptions = {
+  ...base,
+  entryPoints: [resolve(root, 'src/main.js')],
+  format: 'esm',
+};
+
+// The no-flash bootstrap must run synchronously in <head>, so it is an IIFE
+// classic script rather than a deferred ES module.
+const themeOptions = {
+  ...base,
+  entryPoints: [resolve(root, 'src/theme.js')],
+  format: 'iife',
+  entryNames: 'theme-[hash]',
+};
+
+let mainMetafile = null;
+let themeMetafile = null;
+let finalizeChain = Promise.resolve();
+
+function javascript(outputs) {
+  return outputs.find((output) => output.endsWith('.js'));
+}
+
+async function finalize() {
+  if (!mainMetafile) return;
+  const js = javascript(Object.keys(mainMetafile.outputs));
   if (!js) throw new Error('esbuild produced no JavaScript output');
-  const css = outputs.find((output) => output.endsWith('.css'));
+  const css = Object.keys(mainMetafile.outputs).find((output) =>
+    output.endsWith('.css'),
+  );
+  const theme = themeMetafile
+    ? javascript(Object.keys(themeMetafile.outputs))
+    : null;
 
   const template = await readFile(resolve(root, 'index.html'), 'utf8');
+  const themeTag = theme
+    ? `    <script src="/ui/assets/${basename(theme)}"></script>`
+    : '';
   const cssTag = css
     ? `    <link rel="stylesheet" href="/ui/assets/${basename(css)}" />`
     : '';
   const jsTag = `    <script type="module" src="/ui/assets/${basename(js)}"></script>`;
-  const html = template.replace('    <!--CSS-->', cssTag).replace('    <!--JS-->', jsTag);
+  const html = template
+    .replace('    <!--THEME-->', themeTag)
+    .replace('    <!--CSS-->', cssTag)
+    .replace('    <!--JS-->', jsTag);
   await writeFile(resolve(dist, 'index.html'), html);
   await writeFile(resolve(assets, 'favicon.svg'), favicon);
+}
+
+function scheduleFinalize() {
+  finalizeChain = finalizeChain.then(finalize).catch((error) => {
+    console.error(error);
+  });
+  return finalizeChain;
 }
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(assets, { recursive: true });
 
 if (watch) {
-  const plugin = {
+  const mainPlugin = {
     name: 'respondi-html',
     setup(build) {
-      build.onEnd(async (result) => {
-        await finalize(result.metafile);
+      build.onEnd((result) => {
+        mainMetafile = result.metafile ?? mainMetafile;
+        return scheduleFinalize();
       });
     },
   };
-  const ctx = await context({ ...options, plugins: [plugin] });
-  await ctx.watch();
+  const themePlugin = {
+    name: 'respondi-theme-html',
+    setup(build) {
+      build.onEnd((result) => {
+        themeMetafile = result.metafile ?? themeMetafile;
+        return scheduleFinalize();
+      });
+    },
+  };
+  const mainCtx = await context({ ...mainOptions, plugins: [mainPlugin] });
+  const themeCtx = await context({ ...themeOptions, plugins: [themePlugin] });
+  await Promise.all([mainCtx.watch(), themeCtx.watch()]);
   console.log('respondi ui: watching src/');
 } else {
-  const result = await build(options);
-  await finalize(result.metafile);
+  const [mainResult, themeResult] = await Promise.all([
+    build(mainOptions),
+    build(themeOptions),
+  ]);
+  mainMetafile = mainResult.metafile;
+  themeMetafile = themeResult.metafile;
+  await finalize();
 }

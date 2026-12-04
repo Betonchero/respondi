@@ -214,6 +214,11 @@ The three signal colors appear only as 7px lamps, dots, or short text runs. They
 
 **The Two Planes Rule.** There is a ground (paper) and one raised sheet (panel). The two darker stocks are recesses for rails, wells, hover, and tracks, not a third plane. No gradients, no translucent glass, no tinted hero bands.
 
+### Dark Theme
+The same exchange at night: the ground drops to `#141513`, the raised panel to `#1c1e1b`, and the two recesses go darker than the ground (`#121311`, `#0e0f0d`). Ink becomes `#ece8de`; the rules soften to `#353730` / `#54564c`. Copper lifts slightly (`#ad5d34`) while link and selected text use the brighter `#d9986f` / `#e6b08c`; signal green/amber/red brighten to `#6cc79a` / `#e0b45a` / `#ef8274` so lamps and short text stay legible. The two-plane/hairline system, the copper lever, and the recess-only shadow vocabulary are unchanged; only the token values move.
+
+The theme follows `prefers-color-scheme` until the operator presses the spine's sun/moon key, which stores an explicit light or dark choice in `localStorage` (`respondi.theme`) and updates `color-scheme` and `theme-color`. A tiny same-origin script in `<head>` applies the stored or system choice before the stylesheet paints, so there is no flash; the CSP still permits no inline script.
+
 ## Typography
 
 **Display Font:** Plex Sans (variable 400–600, with system sans fallback)
@@ -240,7 +245,7 @@ The three signal colors appear only as 7px lamps, dots, or short text runs. They
 
 ## Layout
 
-The frame is a service spine over a patch rail. A sticky 56px spine holds the wordmark, the live lamp, three statistics, and the lock key. Below it, a 208px sticky rail carries the nav jacks and the connection footer; the main column sits beside it, capped at 1500px with 28px top, 32px side, and 64px bottom padding. Both the spine and the rail are framed by single hairlines, never by shadow.
+The frame is a service spine over a patch rail. A sticky 56px spine holds the wordmark, the live lamp, three statistics, the theme key, and the lock key. Below it, a 208px sticky rail carries the nav jacks and the connection footer; the main column sits beside it, capped at 1500px with 28px top, 32px side, and 64px bottom padding. Both the spine and the rail are framed by single hairlines, never by shadow.
 
 Overview opens with the live tape as a full-width panel, then a three-column grid of 1.35fr / 0.9fr / 0.75fr at a 16px gap: exchange ports, ledger, store. Settings runs two equal columns. Panels use a 44px-minimum head with 10px/14px padding and a 1px divider, then a 14px body or a flush body when the content is a row list. Vertical rhythm is carried by panel gaps (16px), row padding (8–14px), and hairlines; there is no large decorative whitespace and no card grid.
 
@@ -289,7 +294,7 @@ Keys, not pills: a 30px plate with a 1px `rule-strong` outline, 10px side paddin
 - **Shape:** 2px radius, 1px border.
 - **Primary:** copper fill, white text, copper border. Hover deepens fill and border to `primary-deep`.
 - **Default:** panel fill, ink text, strong hairline border. Hover steps the fill to `panel-recessed`.
-- **Ghost:** transparent fill and border, `ink-secondary` text; hover gains the recessed fill. Used for the lock and drawer-close keys.
+- **Ghost:** transparent fill and border, `ink-secondary` text; hover gains the recessed fill. Used for the theme, lock, and drawer-close keys.
 - **Hover / Focus / Active:** background shifts on hover; `:active` nudges the key down 1px; focus is a 2px copper outline at 2px offset. Disabled drops to 50% opacity and `not-allowed`.
 
 ### Chips

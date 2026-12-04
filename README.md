@@ -165,6 +165,8 @@ secrets.
 - `make ui` builds the frontend with Node and esbuild. `make build` and the
   Docker image do it automatically; a cargo-only build embeds a fallback page
   until `ui/dist` exists.
+- The dashboard follows the system light/dark preference until the operator
+  picks one with the spine's theme key; the choice is remembered.
 - `/v1/*` and `/healthz` are unchanged.
 
 Open `http://127.0.0.1:8080/ui/`.

@@ -34,6 +34,8 @@
   --rule-strong: #a9a294;
   --copper: #a3562f;
   --copper-dark: #7d3f22;
+  --copper-link: #7d3f22;
+  --copper-ink: #7d3f22;
   --copper-soft: #ecd9cb;
   --green: #2f6b4f;
   --amber: #8a6218;
@@ -42,12 +44,47 @@
   --amber-rule: #d6c299;
   --amber-pale: #f7efdf;
   --red: #9c3527;
+  --shadow-jack: rgb(23 25 26 / 22%);
+  --shadow-socket: rgb(23 25 26 / 24%);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%235f5e57' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --font-ui: "Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --spine: 56px;
   --rail: 208px;
   --radius: 2px;
   color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --paper: #141513;
+  --panel: #1c1e1b;
+  --panel-2: #121311;
+  --panel-3: #0e0f0d;
+  --ink: #ece8de;
+  --ink-2: #c9c4b8;
+  --muted: #9a958a;
+  --rule: #353730;
+  --rule-strong: #54564c;
+  --copper: #ad5d34;
+  --copper-dark: #8f4a28;
+  --copper-link: #d9986f;
+  --copper-ink: #e6b08c;
+  --copper-soft: #3a2419;
+  --green: #6cc79a;
+  --amber: #e0b45a;
+  --amber-soft: #3a2f18;
+  --amber-ink: #f0d9a6;
+  --amber-rule: #6b5727;
+  --amber-pale: #2a2414;
+  --red: #ef8274;
+  --shadow-jack: rgb(0 0 0 / 55%);
+  --shadow-socket: rgb(0 0 0 / 60%);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%239a958a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
+html {
+  background: var(--paper);
 }
 
 *,
@@ -103,7 +140,7 @@ body {
 }
 
 a {
-  color: var(--copper-dark);
+  color: var(--copper-link);
   text-underline-offset: 3px;
 }
 
@@ -300,7 +337,7 @@ p {
 }
 
 .nav__item[aria-current="page"] .nav__code {
-  color: var(--copper-dark);
+  color: var(--copper-link);
 }
 
 .jack {
@@ -312,7 +349,7 @@ p {
   border: 1px solid var(--rule-strong);
   border-radius: 50%;
   background: var(--panel-3);
-  box-shadow: inset 0 1px 2px rgb(23 25 26 / 22%);
+  box-shadow: inset 0 1px 2px var(--shadow-jack);
 }
 
 .jack__pin {
@@ -323,7 +360,7 @@ p {
 }
 
 .nav__item[aria-current="page"] .jack {
-  border-color: var(--copper-dark);
+  border-color: var(--copper-link);
 }
 
 .nav__item[aria-current="page"] .jack__pin {
@@ -705,7 +742,7 @@ tbody tr:hover {
 .select {
   appearance: none;
   padding-right: 28px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%235f5e57' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--select-arrow);
   background-repeat: no-repeat;
   background-position: right 8px center;
 }
@@ -760,7 +797,7 @@ tbody tr:hover {
 .chip--copper {
   border-color: var(--copper);
   background: var(--copper-soft);
-  color: var(--copper-dark);
+  color: var(--copper-ink);
 }
 
 .chip--quiet {
@@ -790,7 +827,7 @@ tbody tr:hover {
   border: 1px solid var(--rule-strong);
   border-radius: 50%;
   background: var(--panel-2);
-  box-shadow: inset 0 1px 3px rgb(23 25 26 / 24%);
+  box-shadow: inset 0 1px 3px var(--shadow-socket);
 }
 
 .port__name {

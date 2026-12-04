@@ -62,8 +62,6 @@ All notable changes to this project are documented here. The format follows
   `server.store_max_inline_media_bytes` (default 4 KiB) is rejected with
   `400 invalid_request` before the upstream call. HTTPS URLs, provider URIs,
   and small inline payloads still store; `store: false` is unchanged.
-- [`MEDIA.md`](MEDIA.md) records the media matrix, the limits, and the deferred
-  content-addressed blob-store decision.
 
 ### Changed
 

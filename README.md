@@ -337,8 +337,7 @@ frame is rejected at the transport layer.
 Images, files, and video are accepted as the OpenResponses `input_image`,
 `input_file`, and `input_video` parts. The schema has no audio part, so audio is
 rejected. The gateway forwards the URL or inline payload to the adapter; it
-never fetches a URL itself. The adapter matrix and the full limit table live in
-[`MEDIA.md`](MEDIA.md).
+never fetches a URL itself.
 
 `max_media_parts` (default `16`, `0` disables) caps how many media parts one
 request may carry. Media URLs must be `http`, `https`, `data`, or a provider

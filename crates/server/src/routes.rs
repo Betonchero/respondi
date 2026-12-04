@@ -137,6 +137,7 @@ async fn create_response(
         ));
     }
     let resolved_input = ir_request.input.clone();
+    crate::media::validate(&resolved_input, state.media_limits(), should_store)?;
     let permit = state
         .try_acquire()
         .ok_or_else(ApiError::too_many_requests)?;

@@ -51,6 +51,19 @@ All notable changes to this project are documented here. The format follows
 - `make ui` and `make ui-dev` build the dashboard; the Docker image gains a
   Node build stage, and CI builds the UI before the Rust checks.
 - `RESPONDI_API_KEY` environment override for `server.api_key`.
+- Catalog entries report `input_modalities`, `output_modalities`, and
+  `attachment`, normalized from upstream fields and models.dev. The dashboard
+  shows them in the Models table and detail drawer.
+- Front-door media limits: `server.max_media_parts` caps media per request,
+  `data:` MIME types are checked against magic bytes, and media URLs must be
+  `http`, `https`, `data`, or `gs://` and may not target localhost or a private
+  address.
+- Inline-media store guard: with `store: true`, a decoded inline payload over
+  `server.store_max_inline_media_bytes` (default 4 KiB) is rejected with
+  `400 invalid_request` before the upstream call. HTTPS URLs, provider URIs,
+  and small inline payloads still store; `store: false` is unchanged.
+- [`MEDIA.md`](MEDIA.md) records the media matrix, the limits, and the deferred
+  content-addressed blob-store decision.
 
 ### Changed
 

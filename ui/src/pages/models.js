@@ -97,6 +97,7 @@ export function renderModels(container) {
             <th class="num hide-sm">Context</th>
             <th class="num hide-sm">Max out</th>
             <th class="hide-sm">Capabilities</th>
+            <th class="hide-sm">Modalities</th>
             <th class="hide-sm">Reasoning</th>
             <th class="num">Input</th>
             <th class="num">Output</th>
@@ -188,6 +189,7 @@ function modelRow(model, port, names) {
       <td class="num hide-sm">${model.context_window ? compact(model.context_window) : '—'}</td>
       <td class="num hide-sm">${model.max_output_tokens ? compact(model.max_output_tokens) : '—'}</td>
       <td class="hide-sm">${capabilities}</td>
+      <td class="hide-sm">${modalityMarkup(model.input_modalities)}</td>
       <td class="hide-sm">${reasoningMarkup(model)}</td>
       <td class="num">${priceCell(model.pricing?.input)}</td>
       <td class="num">${priceCell(model.pricing?.output)}</td>
@@ -206,6 +208,9 @@ function openModel(model) {
         <dt>Context</dt><dd>${model.context_window ? `${number(model.context_window)} tokens` : '—'}</dd>
         <dt>Max output</dt><dd>${model.max_output_tokens ? `${number(model.max_output_tokens)} tokens` : '—'}</dd>
         <dt>Capabilities</dt><dd>${capabilityMarkup(model)}</dd>
+        <dt>Input modalities</dt><dd>${modalityMarkup(model.input_modalities)}</dd>
+        <dt>Output modalities</dt><dd>${modalityMarkup(model.output_modalities)}</dd>
+        <dt>Attachments</dt><dd>${attachmentMarkup(model)}</dd>
         <dt>Reasoning</dt><dd>${reasoningMarkup(model)}</dd>
       </dl>
       <dl class="detail">
@@ -237,9 +242,26 @@ function capabilityWords(model) {
     capabilities.vision ? 'vision image' : '',
     capabilities.tools ? 'tools function' : '',
     capabilities.structured_output ? 'structured output json' : '',
+    ...(model.input_modalities || []),
+    ...(model.output_modalities || []),
+    model.attachment ? 'attachment file' : '',
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+function modalityMarkup(modalities) {
+  if (!Array.isArray(modalities) || modalities.length === 0) {
+    return '<span class="muted">—</span>';
+  }
+  return `<span class="cap">${modalities
+    .map((modality) => `<span class="cap__item">${escapeHtml(modality)}</span>`)
+    .join('')}</span>`;
+}
+
+function attachmentMarkup(model) {
+  if (model.attachment == null) return '<span class="muted">—</span>';
+  return model.attachment ? 'accepted' : 'not accepted';
 }
 
 function capabilityMarkup(model) {

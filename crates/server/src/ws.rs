@@ -196,6 +196,10 @@ async fn handle_text_frame(
     }
 
     let resolved_input = ir.input.clone();
+    if let Err(error) = crate::media::validate(&resolved_input, state.media_limits(), should_store)
+    {
+        return fail_turn(socket, cache, referenced, error).await;
+    }
     let parent_id = referenced.clone();
     let store = state.store().cloned();
     let model = route.model.clone();

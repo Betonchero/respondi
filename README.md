@@ -332,6 +332,29 @@ WebSocket connection; set it to `0` to disable the limit. The spec's 60-minute
 cap is the default. `max_body_bytes` also caps one WebSocket message; a larger
 frame is rejected at the transport layer.
 
+### Media inputs
+
+Images, files, and video are accepted as the OpenResponses `input_image`,
+`input_file`, and `input_video` parts. The schema has no audio part, so audio is
+rejected. The gateway forwards the URL or inline payload to the adapter; it
+never fetches a URL itself. The adapter matrix and the full limit table live in
+[`MEDIA.md`](MEDIA.md).
+
+`max_media_parts` (default `16`, `0` disables) caps how many media parts one
+request may carry. Media URLs must be `http`, `https`, `data`, or a provider
+`gs://` URI, and may not point at localhost or a private network address.
+Declared `data:` MIME types are checked against the payload's magic bytes when
+both are known. File parts are still limited by the adapter: `openai-chat`
+rejects `input_file` and `input_video`, while Anthropic and Gemini accept
+documents (and Gemini video).
+
+With `store: true`, an inline payload larger than
+`store_max_inline_media_bytes` (default `4096`) is rejected with
+`400 invalid_request` before the upstream call. HTTPS URLs, provider URIs, and
+small inline payloads are stored; inline media continues to work with
+`store: false`. This keeps a large base64 blob out of `redb` until a
+content-addressed blob store exists.
+
 ### Request transforms
 
 Providers differ in small ways: a field name, an enum value, a wrapper object.
@@ -390,6 +413,9 @@ Charm Hyper, which keeps the fields clients actually use:
     "producer": "DeepSeek",
     "context_window": 1000000,
     "max_output_tokens": 384000,
+    "input_modalities": ["text", "image"],
+    "output_modalities": ["text"],
+    "attachment": true,
     "capabilities": {"vision": false, "tools": true, "structured_output": true},
     "reasoning": {
       "effort_levels": [{"value": "low", "display": "Low"}, {"value": "high", "display": "High"}],
@@ -412,6 +438,7 @@ background:
    response.
 3. The normalizer maps common fields (`context_length`, `max_model_len`,
    `inputTokenLimit`, `top_provider.max_completion_tokens`, `architecture`,
+   `input_modalities`, `output_modalities`, `attachment`,
    `supported_parameters`, `reasoning`, `pricing`, and more).
 4. Optional models.dev enrichment fills gaps, independently per upstream.
 5. `catalog.static_models` (or a provider override) takes precedence and is

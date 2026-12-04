@@ -131,6 +131,8 @@ async fn enriches_models_with_models_dev() {
                         "mock-model": {
                             "name": "Mock Model",
                             "limit": {"context": 1000, "output": 100},
+                            "modalities": {"input": ["text", "image"], "output": ["text"]},
+                            "attachment": true,
                             "tool_call": true,
                             "reasoning": true,
                             "reasoning_options": [
@@ -165,6 +167,9 @@ async fn enriches_models_with_models_dev() {
     assert_eq!(model["context_window"], 1000);
     assert_eq!(model["max_output_tokens"], 100);
     assert_eq!(model["capabilities"]["tools"], true);
+    assert_eq!(model["input_modalities"][1], "image");
+    assert_eq!(model["output_modalities"][0], "text");
+    assert_eq!(model["attachment"], true);
     assert_eq!(model["reasoning"]["effort_levels"][1]["value"], "high");
     assert_eq!(model["pricing"]["input"], 1.0);
 

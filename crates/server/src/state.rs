@@ -12,6 +12,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::catalog::CatalogState;
 use crate::config::{Config, ConfigError, Upstream};
 use crate::error::ApiError;
+use crate::media::MediaLimits;
 use crate::metrics::Metrics;
 use crate::routing::{Resolved, split_model};
 use crate::ui::UiState;
@@ -26,6 +27,7 @@ pub struct AppState {
     client_api_key: Option<String>,
     max_body_bytes: usize,
     websocket_connection_limit: Duration,
+    media_limits: MediaLimits,
     concurrency: Arc<Semaphore>,
     metrics: Arc<Metrics>,
     store: Option<Arc<dyn Store>>,
@@ -70,6 +72,10 @@ impl AppState {
             websocket_connection_limit: Duration::from_secs(
                 config.server.websocket_connection_limit_secs,
             ),
+            media_limits: MediaLimits {
+                max_parts: config.server.max_media_parts,
+                store_max_inline_bytes: config.server.store_max_inline_media_bytes,
+            },
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
             metrics: Arc::new(Metrics::default()),
             store: build_store(config)?,
@@ -110,6 +116,10 @@ impl AppState {
             client_api_key,
             max_body_bytes: 16 * 1024 * 1024,
             websocket_connection_limit: Duration::from_secs(3600),
+            media_limits: MediaLimits {
+                max_parts: 16,
+                store_max_inline_bytes: 4096,
+            },
             concurrency: Arc::new(Semaphore::new(64)),
             metrics: Arc::new(Metrics::default()),
             store: None,
@@ -227,6 +237,11 @@ impl AppState {
     /// The WebSocket connection lifetime. Zero means unlimited.
     pub fn websocket_connection_limit(&self) -> Duration {
         self.websocket_connection_limit
+    }
+
+    /// The media constraints applied to each request.
+    pub(crate) fn media_limits(&self) -> MediaLimits {
+        self.media_limits
     }
 
     /// Reserve one concurrency slot, or `None` when the gateway is saturated.

@@ -52,6 +52,14 @@ pub struct Server {
     /// The WebSocket connection lifetime, in seconds. `0` disables the limit.
     #[serde(default = "default_websocket_connection_limit_secs")]
     pub websocket_connection_limit_secs: u64,
+    /// The most inline or linked media parts one request may carry. `0`
+    /// disables the limit.
+    #[serde(default = "default_max_media_parts")]
+    pub max_media_parts: usize,
+    /// The largest decoded inline media payload `store: true` may persist, in
+    /// bytes. Larger inline payloads need a URL or `store: false`.
+    #[serde(default = "default_store_max_inline_media_bytes")]
+    pub store_max_inline_media_bytes: u64,
 }
 
 impl Default for Server {
@@ -63,6 +71,8 @@ impl Default for Server {
             max_body_bytes: default_max_body_bytes(),
             max_concurrent_requests: default_max_concurrent_requests(),
             websocket_connection_limit_secs: default_websocket_connection_limit_secs(),
+            max_media_parts: default_max_media_parts(),
+            store_max_inline_media_bytes: default_store_max_inline_media_bytes(),
         }
     }
 }
@@ -81,6 +91,14 @@ fn default_max_concurrent_requests() -> usize {
 
 fn default_websocket_connection_limit_secs() -> u64 {
     3600
+}
+
+fn default_max_media_parts() -> usize {
+    16
+}
+
+fn default_store_max_inline_media_bytes() -> u64 {
+    4096
 }
 
 fn is_loopback_bind(bind: &str) -> bool {

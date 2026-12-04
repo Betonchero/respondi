@@ -97,6 +97,15 @@ pub struct Model {
     /// The maximum output, in tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    /// The input modalities the model accepts, such as `text` and `image`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_modalities: Vec<String>,
+    /// The output modalities the model produces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output_modalities: Vec<String>,
+    /// Whether the model accepts file attachments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<bool>,
     /// Differentiating capabilities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Capabilities>,
@@ -209,6 +218,15 @@ pub struct StaticModel {
     /// The maximum output, in tokens.
     #[serde(default)]
     pub max_output_tokens: Option<u64>,
+    /// The input modalities the model accepts.
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+    /// The output modalities the model produces.
+    #[serde(default)]
+    pub output_modalities: Vec<String>,
+    /// Whether the model accepts file attachments.
+    #[serde(default)]
+    pub attachment: Option<bool>,
     /// Differentiating capabilities.
     #[serde(default)]
     pub capabilities: Option<Capabilities>,
@@ -380,6 +398,23 @@ pub fn enrich_from_models_dev(models: &mut [Model], data: &ModelsDevData, mode: 
         if let Some(value) = nested(entry, &["limit", "output"]).and_then(as_u64) {
             set(&mut model.max_output_tokens, value, mode);
         }
+        let input_modalities =
+            string_list(entry, &[&["modalities", "input"], &["input_modalities"]]);
+        if !input_modalities.is_empty()
+            && (mode == EnrichMode::Override || model.input_modalities.is_empty())
+        {
+            model.input_modalities = input_modalities;
+        }
+        let output_modalities =
+            string_list(entry, &[&["modalities", "output"], &["output_modalities"]]);
+        if !output_modalities.is_empty()
+            && (mode == EnrichMode::Override || model.output_modalities.is_empty())
+        {
+            model.output_modalities = output_modalities;
+        }
+        if let Some(value) = entry.get("attachment").and_then(Value::as_bool) {
+            set(&mut model.attachment, value, mode);
+        }
 
         let mut capabilities = model.capabilities.clone().unwrap_or_default();
         if let Some(value) = entry.get("tool_call").and_then(Value::as_bool) {
@@ -446,6 +481,15 @@ pub fn merge_static(models: &mut Vec<Model>, statics: &[StaticModel], owned_by: 
         }
         if let Some(value) = entry.max_output_tokens {
             model.max_output_tokens = Some(value);
+        }
+        if !entry.input_modalities.is_empty() {
+            model.input_modalities = entry.input_modalities.clone();
+        }
+        if !entry.output_modalities.is_empty() {
+            model.output_modalities = entry.output_modalities.clone();
+        }
+        if let Some(value) = entry.attachment {
+            model.attachment = Some(value);
         }
         if let Some(capabilities) = &entry.capabilities {
             let target = model.capabilities.get_or_insert_with(Default::default);
@@ -541,6 +585,32 @@ fn normalize_model(value: &Value, owned_by: &str) -> Option<Model> {
             &["outputTokenLimit"],
             &["limit", "output"],
             &["top_provider", "max_completion_tokens"],
+        ],
+    );
+    model.input_modalities = string_list(
+        value,
+        &[
+            &["architecture", "input_modalities"],
+            &["modalities", "input"],
+            &["input_modalities"],
+            &["capabilities", "input_modalities"],
+        ],
+    );
+    model.output_modalities = string_list(
+        value,
+        &[
+            &["architecture", "output_modalities"],
+            &["modalities", "output"],
+            &["output_modalities"],
+            &["capabilities", "output_modalities"],
+        ],
+    );
+    model.attachment = first_bool(
+        value,
+        &[
+            &["attachment"],
+            &["capabilities", "attachment"],
+            &["supports_attachments"],
         ],
     );
 
@@ -842,6 +912,23 @@ fn first_bool(value: &Value, paths: &[&[&str]]) -> Option<bool> {
         .find_map(|path| nested(value, path).and_then(Value::as_bool))
 }
 
+fn string_list(value: &Value, paths: &[&[&str]]) -> Vec<String> {
+    for path in paths {
+        let Some(items) = nested(value, path).and_then(Value::as_array) else {
+            continue;
+        };
+        let list = items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    Vec::new()
+}
+
 fn as_u64(value: &Value) -> Option<u64> {
     value
         .as_u64()
@@ -942,6 +1029,7 @@ mod tests {
                     "input_modalities": ["text", "image"],
                     "output_modalities": ["text"]
                 },
+                "attachment": true,
                 "pricing": {
                     "prompt": "0.000003",
                     "completion": "0.000015",
@@ -975,6 +1063,9 @@ mod tests {
             model.capabilities.as_ref().and_then(|c| c.tools),
             Some(true)
         );
+        assert_eq!(model.input_modalities, ["text", "image"]);
+        assert_eq!(model.output_modalities, ["text"]);
+        assert_eq!(model.attachment, Some(true));
 
         let reasoning = model.reasoning.as_ref().expect("reasoning");
         assert_eq!(reasoning.default_effort_level.as_deref(), Some("high"));
@@ -1069,7 +1160,8 @@ mod tests {
                             "id": "deepseek-flash",
                             "name": "DeepSeek Flash",
                             "limit": {"context": 1000000, "output": 384000},
-                            "modalities": {"input": ["text"]},
+                            "modalities": {"input": ["text"], "output": ["text"]},
+                            "attachment": true,
                             "tool_call": true,
                             "structured_output": true,
                             "reasoning": true,
@@ -1105,6 +1197,9 @@ mod tests {
             model.capabilities.as_ref().and_then(|c| c.tools),
             Some(true)
         );
+        assert_eq!(model.input_modalities, ["text"]);
+        assert_eq!(model.output_modalities, ["text"]);
+        assert_eq!(model.attachment, Some(true));
         assert_eq!(
             model.reasoning.as_ref().map(|r| r.effort_levels.len()),
             Some(4)
@@ -1170,6 +1265,9 @@ mod tests {
                 id: "existing".to_owned(),
                 display_name: Some("Existing".to_owned()),
                 context_window: Some(4096),
+                input_modalities: vec!["text".to_owned(), "image".to_owned()],
+                output_modalities: vec!["text".to_owned()],
+                attachment: Some(true),
                 reasoning_effort_levels: vec!["low".to_owned(), "high".to_owned()],
                 ..StaticModel::default()
             },
@@ -1185,6 +1283,9 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].display_name.as_deref(), Some("Existing"));
         assert_eq!(models[0].context_window, Some(4096));
+        assert_eq!(models[0].input_modalities, ["text", "image"]);
+        assert_eq!(models[0].output_modalities, ["text"]);
+        assert_eq!(models[0].attachment, Some(true));
         assert_eq!(
             models[0].reasoning.as_ref().map(|r| r
                 .effort_levels

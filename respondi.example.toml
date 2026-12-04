@@ -31,6 +31,13 @@ max_concurrent_requests = 64
 # 60 minutes; `0` disables the limit. A connection that outlives it receives a
 # `websocket_connection_limit_reached` error before the server closes it.
 websocket_connection_limit_secs = 3600
+# The most media parts (images, files, video) one request may carry. `0`
+# disables the check.
+max_media_parts = 16
+# With `store: true`, inline `data:` payloads larger than this many decoded
+# bytes are rejected with `invalid_request`; send an HTTPS URL or use
+# `store: false`. Keeps a large base64 blob out of redb.
+store_max_inline_media_bytes = 4096
 
 # Each upstream name is the prefix clients use in model ids. Names may not
 # contain `/` or whitespace.
@@ -145,6 +152,9 @@ owned_by = "respondi"
 # producer = "DeepSeek"
 # context_window = 1000000
 # max_output_tokens = 384000
+# input_modalities = ["text", "image"]
+# output_modalities = ["text"]
+# attachment = true
 # reasoning_effort_levels = ["none", "low", "high", "max"]
 # default_reasoning_effort = "high"
 # capabilities = { vision = false, tools = true, structured_output = true }

@@ -1101,3 +1101,84 @@ async fn prefers_the_longest_upstream_prefix() {
     let upstream_body: Value = serde_json::from_slice(&requests[0].body).expect("body");
     assert_eq!(upstream_body["model"], "anthropic/claude-sonnet");
 }
+
+fn image_request(image_url: String, store: Option<bool>) -> Value {
+    let mut body = json!({
+        "model": "gpt-test",
+        "input": [{
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_image", "image_url": image_url}]
+        }]
+    });
+    if let Some(store) = store {
+        body["store"] = json!(store);
+    }
+    body
+}
+
+#[tokio::test]
+async fn rejects_large_inline_media_when_storing() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().expect("tempdir");
+    let state = state_with_store(server.uri(), &dir);
+    let data = format!("data:image/png;base64,{}", "A".repeat(20_000));
+
+    let (status, body) = post(app(state), image_request(data, Some(true))).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
+    assert_eq!(body["error"]["param"], "input");
+}
+
+#[tokio::test]
+async fn allows_inline_media_without_storing() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_response("ok")))
+        .mount(&server)
+        .await;
+    let data = format!("data:image/png;base64,{}", "A".repeat(20_000));
+
+    let (status, body) = post(app(state(server.uri())), image_request(data, None)).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "completed");
+}
+
+#[tokio::test]
+async fn rejects_private_media_urls() {
+    let server = MockServer::start().await;
+
+    let (status, body) = post(
+        app(state(server.uri())),
+        image_request("http://127.0.0.1/a.png".to_owned(), None),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn rejects_too_many_media_parts() {
+    let server = MockServer::start().await;
+    let parts = (0..17)
+        .map(|index| {
+            json!({
+                "type": "input_image",
+                "image_url": format!("https://example.test/{index}.png")
+            })
+        })
+        .collect::<Vec<_>>();
+    let body = json!({
+        "model": "gpt-test",
+        "input": [{"type": "message", "role": "user", "content": parts}]
+    });
+
+    let (status, body) = post(app(state(server.uri())), body).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
+}

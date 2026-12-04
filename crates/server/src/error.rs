@@ -133,6 +133,12 @@ impl ApiError {
         }
     }
 
+    /// The machine-readable error code.
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> &str {
+        &self.code
+    }
+
     /// The WebSocket error envelope for this failure.
     pub(crate) fn websocket_event(&self) -> WebSocketErrorEvent {
         WebSocketErrorEvent::new(

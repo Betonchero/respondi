@@ -1092,8 +1092,7 @@ mod tests {
                 "baseModelId": "gemini-2.5-pro",
                 "displayName": "Gemini 2.5 Pro",
                 "inputTokenLimit": 1048576,
-                "outputTokenLimit": 65536,
-                "supportedGenerationMethods": ["generateContent"]
+                "outputTokenLimit": 65536
             }]
         });
 

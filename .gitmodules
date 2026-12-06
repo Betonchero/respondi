@@ -1,0 +1,3 @@
+[submodule "compliance/openresponses"]
+	path = compliance/openresponses
+	url = https://github.com/openresponses/openresponses

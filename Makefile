@@ -1,6 +1,6 @@
 .PHONY: check fmt lint test deny build ui ui-dev compliance compliance-ws compliance-mock docker docker-run docker-run-store
 
-COMPLIANCE_DIR ?= ../openresponses
+COMPLIANCE_DIR ?= compliance/openresponses
 BASE_URL ?= http://127.0.0.1:8080/v1
 API_KEY ?= test
 MODEL ?= gpt-4o-mini

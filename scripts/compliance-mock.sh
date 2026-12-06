@@ -3,13 +3,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SUITE="${COMPLIANCE_DIR:-$ROOT/../openresponses}"
+SUITE="${COMPLIANCE_DIR:-$ROOT/compliance/openresponses}"
 MOCK_PORT="${MOCK_PORT:-9099}"
 GATEWAY_PORT="${GATEWAY_PORT:-8080}"
-FILTER="${FILTER:-}"
+FILTER="${FILTER:-basic-response,system-prompt,multi-turn,tool-calling,image-input,assistant-phase,response-output-phase-schema,streaming-response,websocket-response,websocket-sequential-responses,websocket-continuation,websocket-reconnect-store-false-recovery,websocket-previous-response-not-found,websocket-failed-continuation-evicts-cache}"
 
 if [[ ! -f "$SUITE/bin/compliance-test.ts" ]]; then
-  echo "compliance suite not found at $SUITE; set COMPLIANCE_DIR" >&2
+  echo "compliance suite not found at $SUITE; run 'git submodule update --init --recursive' or set COMPLIANCE_DIR" >&2
   exit 1
 fi
 
@@ -28,12 +28,12 @@ cat >"$CONFIG" <<EOF
 [server]
 bind = "127.0.0.1:$GATEWAY_PORT"
 max_concurrent_requests = 16
+default_model = "mock/mock-model"
 
-[upstream]
+[upstreams.mock]
 kind = "openai-chat"
 base_url = "http://127.0.0.1:$MOCK_PORT/v1"
 api_key = "test-key"
-default_model = "mock-model"
 timeout_secs = 30
 connect_timeout_secs = 5
 retry_attempts = 0

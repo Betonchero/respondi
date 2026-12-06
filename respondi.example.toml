@@ -156,8 +156,10 @@ owned_by = "respondi"
 # path = "openrouter-models.jq"
 
 # Static entries always override discovered values and are served even when the
-# upstream has no /models endpoint. These are global defaults; provider blocks
-# can replace them.
+# upstream has no /models endpoint. A global entry is merged into every enabled
+# upstream and prefixed per provider, so it appears as <upstream>/deepseek-flash
+# for each one. It does not select a route. Use
+# [catalog.providers.<name>.static_models] to scope an entry to one upstream.
 #
 # [[catalog.static_models]]
 # id = "deepseek-flash"

@@ -1,14 +1,16 @@
 # Sample request transforms
 
 These jq scripts are referenced from `respondi.toml` with `path` and resolved
-against `upstream.scripts_dir`. Set `scripts_dir = "examples/transforms"` to use
-them as-is, or copy the ones you need into your own directory.
+against `upstreams.<name>.scripts_dir`. Set
+`scripts_dir = "examples/transforms"` to use them as-is, or copy the ones you
+need into your own directory. See [`docs/transforms.md`](../../docs/transforms.md)
+for ordering and scope.
 
 ```toml
-[upstream]
+[upstreams.openrouter]
 scripts_dir = "examples/transforms"
 
-[[upstream.request_transforms]]
+[[upstreams.openrouter.request_transforms]]
 id = "max-tokens"
 path = "max-tokens.jq"
 ```

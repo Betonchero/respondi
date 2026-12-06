@@ -89,8 +89,7 @@ async fn uses_google_api_key_for_gemini_catalog() {
                 "name": "models/gemini-3.5-flash-lite",
                 "displayName": "Gemini 3.5 Flash Lite",
                 "inputTokenLimit": 1000000,
-                "outputTokenLimit": 65536,
-                "supportedGenerationMethods": ["generateContent", "countTokens"]
+                "outputTokenLimit": 65536
             }]
         })))
         .mount(&server)

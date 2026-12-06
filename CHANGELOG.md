@@ -14,6 +14,15 @@ All notable changes to this project are documented here. The format follows
 - Settings lists the effective catalog `include` and `exclude` globs for each
   upstream.
 
+### Changed
+
+- The README is now a quick start and index. Configuration, the API, adapters,
+  request transforms, reasoning, media, persistence, the catalog, deployment,
+  operations, and testing have dedicated pages under `docs/`.
+- `AGENTS.md` is a concise working contract that links to the detailed docs.
+- The OpenResponses compliance suite is pinned as a git submodule at
+  `compliance/openresponses`; `make compliance-mock` and CI use it directly.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

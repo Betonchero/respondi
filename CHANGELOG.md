@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-06
+
 ### Added
 
 - The Models tab shows each catalog model's resolved request-script count, lists
@@ -13,6 +15,8 @@ All notable changes to this project are documented here. The format follows
   modal.
 - Settings lists the effective catalog `include` and `exclude` globs for each
   upstream.
+- A GHCR release workflow publishes `linux/amd64` and `linux/arm64` images on
+  `v*` tags or manual dispatch.
 
 ### Changed
 
@@ -22,8 +26,6 @@ All notable changes to this project are documented here. The format follows
 - `AGENTS.md` is a concise working contract that links to the detailed docs.
 - The OpenResponses compliance suite is pinned as a git submodule at
   `compliance/openresponses`; `make compliance-mock` and CI use it directly.
-- Added a GHCR release workflow that builds `linux/amd64` and `linux/arm64`
-  images and publishes them on `v*` tags or manual dispatch.
 
 ## [0.3.0] - 2026-12-04
 

@@ -15,6 +15,7 @@ import {
 } from './store.js';
 import { mainElement, renderShell, updateShell } from './components/shell.js';
 import { closeDrawer } from './components/drawer.js';
+import { closeModal } from './components/modal.js';
 import { renderFatal, renderUnlock } from './components/unlock.js';
 import { currentRoute, startRouter } from './router.js';
 import { renderOverview } from './pages/overview.js';
@@ -83,6 +84,7 @@ function renderRoute(route) {
   // A detail belongs to the tab that opened it: navigating away closes it
   // before the next page replaces the row that would restore focus.
   closeDrawer();
+  closeModal();
 
   if (destroyPage) {
     destroyPage();
@@ -100,6 +102,7 @@ function renderRoute(route) {
 function showUnlock(message = '') {
   stopEvents();
   closeDrawer();
+  closeModal();
   shellReady = false;
   if (destroyPage) {
     destroyPage();
@@ -128,6 +131,7 @@ function showUnlock(message = '') {
 function showFatal(error) {
   stopEvents();
   closeDrawer();
+  closeModal();
   shellReady = false;
   if (destroyPage) {
     destroyPage();

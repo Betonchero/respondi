@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The Models tab shows each catalog model's resolved request-script count, lists
+  the effective scripts in its detail drawer, and opens any script in a copyable
+  modal.
+- Settings lists the effective catalog `include` and `exclude` globs for each
+  upstream.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

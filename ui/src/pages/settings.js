@@ -160,6 +160,9 @@ function upstreamsMarkup(upstreams) {
               default ${escapeHtml(upstream.default_model || '—')} · timeout ${upstream.timeout_secs}s · connect ${upstream.connect_timeout_secs}s · retries ${upstream.retry_attempts} × ${upstream.retry_backoff_ms}ms
             </div>
             ${extras.length ? `<div class="upstream-row__meta">${extras.join(' · ')}</div>` : ''}
+            <div class="upstream-row__meta upstream-row__filters">
+              catalog include ${globMarkup(upstream.include, 'all')} · exclude ${globMarkup(upstream.exclude, 'none')}
+            </div>
           </div>
           <div class="upstream-row__right">
             <div>${upstream.api_key_configured ? 'key set' : 'no key'}</div>
@@ -168,4 +171,13 @@ function upstreamsMarkup(upstreams) {
         </div>`;
     })
     .join('');
+}
+
+function globMarkup(globs, emptyLabel) {
+  if (!Array.isArray(globs) || globs.length === 0) {
+    return `<span class="muted">${emptyLabel}</span>`;
+  }
+  return `<span class="glob-list">${globs
+    .map((glob) => `<code>${escapeHtml(glob)}</code>`)
+    .join('')}</span>`;
 }

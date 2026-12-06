@@ -29,6 +29,7 @@ export function openDrawer({ title, subtitle = '', actions = '', body, onMount }
 
   const close = () => closeDrawer();
   const onKey = (event) => {
+    if (document.querySelector('dialog[open]')) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       close();

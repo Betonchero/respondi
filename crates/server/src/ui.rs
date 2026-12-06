@@ -21,7 +21,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
-use respondi_core::Upstream as UpstreamTrait;
+use respondi_core::{ResolvedTransform, Transforms, Upstream as UpstreamTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -261,6 +261,34 @@ pub struct UpstreamInfo {
     pub anthropic_cache_control: String,
     /// The transform script directory.
     pub scripts_dir: String,
+    /// Catalog include globs applied to this upstream.
+    pub include: Vec<String>,
+    /// Catalog exclude globs applied to this upstream.
+    pub exclude: Vec<String>,
+    /// Compiled request transforms, used to resolve per-model scripts.
+    #[serde(skip)]
+    transforms: Transforms,
+}
+
+/// One resolved request script attached to a catalog model.
+#[derive(Clone, Debug, Serialize)]
+pub struct ScriptInfo {
+    /// The transform id.
+    pub id: String,
+    /// Where the script came from, such as `inline` or `file:path`.
+    pub source: String,
+    /// The jq program.
+    pub script: String,
+}
+
+impl From<ResolvedTransform> for ScriptInfo {
+    fn from(transform: ResolvedTransform) -> Self {
+        Self {
+            id: transform.id,
+            source: transform.source,
+            script: transform.script,
+        }
+    }
 }
 
 impl UiConfig {
@@ -275,7 +303,19 @@ impl UiConfig {
                         .filter(|qualified| qualified.name == *name)
                         .map(|qualified| qualified.model.to_owned())
                         .unwrap_or_default();
-                upstream_info(name, upstream, default_model)
+                let overrides = config.catalog.providers.get(name);
+                let include = overrides
+                    .and_then(|entry| entry.include.clone())
+                    .unwrap_or_else(|| config.catalog.include.clone());
+                let exclude = overrides
+                    .and_then(|entry| entry.exclude.clone())
+                    .unwrap_or_else(|| config.catalog.exclude.clone());
+                let transforms = Transforms::compile(
+                    &upstream.request_transforms,
+                    std::path::Path::new(&upstream.scripts_dir),
+                )
+                .unwrap_or_default();
+                upstream_info(name, upstream, default_model, include, exclude, transforms)
             })
             .collect();
 
@@ -331,6 +371,9 @@ impl UiConfig {
                 anthropic_version: String::new(),
                 anthropic_cache_control: "auto".to_owned(),
                 scripts_dir: String::new(),
+                include: Vec::new(),
+                exclude: Vec::new(),
+                transforms: Transforms::default(),
             })
             .collect();
         Self {
@@ -365,7 +408,14 @@ impl UiConfig {
     }
 }
 
-fn upstream_info(name: &str, upstream: &Upstream, default_model: String) -> UpstreamInfo {
+fn upstream_info(
+    name: &str,
+    upstream: &Upstream,
+    default_model: String,
+    include: Vec<String>,
+    exclude: Vec<String>,
+    transforms: Transforms,
+) -> UpstreamInfo {
     UpstreamInfo {
         name: name.to_owned(),
         kind: upstream.kind.clone(),
@@ -379,6 +429,9 @@ fn upstream_info(name: &str, upstream: &Upstream, default_model: String) -> Upst
         anthropic_version: upstream.anthropic_version.clone(),
         anthropic_cache_control: format!("{:?}", upstream.anthropic_cache_control).to_lowercase(),
         scripts_dir: upstream.scripts_dir.clone(),
+        include,
+        exclude,
+        transforms,
     }
 }
 
@@ -428,6 +481,26 @@ impl UiState {
     /// The redacted configuration.
     pub fn config(&self) -> &UiConfig {
         &self.config
+    }
+
+    /// The resolved request scripts for one upstream model, sorted by id.
+    pub fn scripts_for(&self, upstream: &str, model: &str) -> Vec<ScriptInfo> {
+        let Some(entry) = self
+            .config
+            .upstreams
+            .iter()
+            .find(|entry| entry.name == upstream)
+        else {
+            return Vec::new();
+        };
+        let mut scripts: Vec<ScriptInfo> = entry
+            .transforms
+            .effective(model)
+            .into_iter()
+            .map(ScriptInfo::from)
+            .collect();
+        scripts.sort_by(|left, right| left.id.cmp(&right.id));
+        scripts
     }
 
     /// The process start time as Unix seconds.
@@ -971,8 +1044,32 @@ async fn request_detail(State(state): State<AppState>, Path(id): Path<String>) -
 }
 
 async fn list_models(State(state): State<AppState>) -> Json<Value> {
+    let snapshot = state.catalog().snapshot();
+    let ui = state.ui();
+    let names: Vec<&str> = ui
+        .config()
+        .upstreams
+        .iter()
+        .map(|upstream| upstream.name.as_str())
+        .collect();
+    let mut catalog = serde_json::to_value(snapshot.as_ref()).unwrap_or(Value::Null);
+    if let Some(data) = catalog.get_mut("data").and_then(Value::as_array_mut) {
+        for entry in data {
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let Some(qualified) = split_model(&id, names.iter().copied()) else {
+                continue;
+            };
+            entry["scripts"] =
+                serde_json::to_value(ui.scripts_for(&qualified.name, qualified.model))
+                    .unwrap_or_else(|_| Value::Array(Vec::new()));
+        }
+    }
     Json(json!({
-        "catalog": state.catalog().snapshot().as_ref(),
+        "catalog": catalog,
     }))
 }
 
@@ -1187,5 +1284,56 @@ mod tests {
         // constructor independent of it.
         let state = state();
         assert_eq!(state.config().store.backend, "off");
+    }
+
+    #[test]
+    fn models_expose_effective_scripts_and_catalog_filters() {
+        use std::collections::BTreeMap;
+
+        use respondi_core::{ModelTransforms, Transform, TransformConfig};
+
+        fn inline(id: &str, script: &str) -> Transform {
+            Transform {
+                id: id.to_owned(),
+                script: Some(script.to_owned()),
+                path: None,
+            }
+        }
+
+        let mut config = Config::default();
+        let upstream = Upstream {
+            request_transforms: TransformConfig {
+                request_transforms: vec![inline("z", "."), inline("a", ".")],
+                models: BTreeMap::from([(
+                    "deepseek-flash".to_owned(),
+                    ModelTransforms {
+                        request_transforms: vec![inline("a", ".x = 1"), inline("m", ".")],
+                    },
+                )]),
+            },
+            ..Upstream::default()
+        };
+        config.upstreams.insert("openai".to_owned(), upstream);
+        config.catalog.include = vec!["gpt-*".to_owned()];
+        config.catalog.exclude = vec!["*-embedding".to_owned()];
+        config.catalog.providers.insert(
+            "openai".to_owned(),
+            crate::config::CatalogProviderConfig {
+                include: Some(vec!["o*".to_owned()]),
+                ..crate::config::CatalogProviderConfig::default()
+            },
+        );
+
+        let state = UiState::from_config(&config);
+        let info = &state.config().upstreams[0];
+        assert_eq!(info.include, ["o*"]);
+        assert_eq!(info.exclude, ["*-embedding"]);
+
+        let scripts = state.scripts_for("openai", "deepseek-flash");
+        let ids: Vec<&str> = scripts.iter().map(|script| script.id.as_str()).collect();
+        assert_eq!(ids, ["a", "m", "z"]);
+        assert_eq!(scripts[0].script, ".x = 1");
+        assert_eq!(state.scripts_for("openai", "other").len(), 2);
+        assert!(state.scripts_for("missing", "other").is_empty());
     }
 }

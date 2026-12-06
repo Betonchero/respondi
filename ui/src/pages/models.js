@@ -3,6 +3,7 @@ import { compact, copyText, escapeHtml, number } from '../format.js';
 import { store, subscribe } from '../store.js';
 import { pageHead } from '../components/shell.js';
 import { openDrawer } from '../components/drawer.js';
+import { openModal } from '../components/modal.js';
 import { toast } from '../components/toast.js';
 
 export function renderModels(container) {
@@ -95,6 +96,7 @@ export function renderModels(container) {
           <tr>
             <th>Model</th>
             <th>Port</th>
+            <th class="num">Scripts</th>
             <th class="num hide-sm">Context</th>
             <th class="num hide-sm">Max out</th>
             <th class="hide-sm">Capabilities</th>
@@ -187,6 +189,7 @@ function modelRow(model, port, names) {
         <div class="cell-sub mono">${escapeHtml(model.id)}</div>
       </td>
       <td>${port ? `<span class="chip chip--quiet">${escapeHtml(port)}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="num">${scriptsCell(model)}</td>
       <td class="num hide-sm">${model.context_window ? compact(model.context_window) : '—'}</td>
       <td class="num hide-sm">${model.max_output_tokens ? compact(model.max_output_tokens) : '—'}</td>
       <td class="hide-sm">${capabilities}</td>
@@ -199,6 +202,10 @@ function modelRow(model, port, names) {
 }
 
 function openModel(model) {
+  const scripts = [...(model.scripts || [])].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
+
   openDrawer({
     title: model.display_name || model.id,
     subtitle: model.id,
@@ -215,6 +222,7 @@ function openModel(model) {
         <dt>Attachments</dt><dd>${attachmentMarkup(model)}</dd>
         <dt>Reasoning</dt><dd>${reasoningMarkup(model)}</dd>
       </dl>
+      ${scriptsSection(scripts)}
       <dl class="detail">
         <dt>Input</dt><dd>${priceDetail(model.pricing?.input)}</dd>
         <dt>Output</dt><dd>${priceDetail(model.pricing?.output)}</dd>
@@ -228,6 +236,63 @@ function openModel(model) {
         try {
           await copyText(model.id);
           toast('Model id copied');
+        } catch {
+          toast('Could not copy');
+        }
+      });
+      root.querySelectorAll('[data-script-index]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const script = scripts[Number(button.dataset.scriptIndex)];
+          if (script) openScript(model, script);
+        });
+      });
+    },
+  });
+}
+
+function scriptsCell(model) {
+  const count = model.scripts?.length || 0;
+  if (count === 0) return '<span class="muted">—</span>';
+  const label = count === 1 ? '1 resolved request script' : `${count} resolved request scripts`;
+  return `<span class="chip chip--quiet" title="${label}">${count}</span>`;
+}
+
+function scriptsSection(scripts) {
+  const meta = scripts.length === 0 ? 'none resolved' : `${scripts.length} resolved`;
+  if (scripts.length === 0) {
+    return `<div class="drawer-section">
+      <h3 class="drawer-section__title">Scripts <span class="muted">${meta}</span></h3>
+      <p class="muted drawer-section__empty">No request scripts resolve for this model.</p>
+    </div>`;
+  }
+  return `<div class="drawer-section">
+    <h3 class="drawer-section__title">Scripts <span class="muted">${meta}</span></h3>
+    <ul class="script-list">
+      ${scripts
+        .map(
+          (script, index) => `<li>
+            <button class="script-item" type="button" data-script-index="${index}">
+              <span class="script-item__id">${escapeHtml(script.id)}</span>
+              <span class="script-item__source">${escapeHtml(script.source || 'inline')}</span>
+            </button>
+          </li>`,
+        )
+        .join('')}
+    </ul>
+  </div>`;
+}
+
+function openScript(model, script) {
+  openModal({
+    title: script.id,
+    subtitle: `${model.id} · ${script.source || 'inline'}`,
+    actions: `<button class="btn" type="button" data-copy-script>${icon('copy')} Copy script</button>`,
+    body: `<pre class="script-code">${escapeHtml(script.script)}</pre>`,
+    onMount: (root) => {
+      root.querySelector('[data-copy-script]')?.addEventListener('click', async () => {
+        try {
+          await copyText(script.script);
+          toast('Script copied');
         } catch {
           toast('Could not copy');
         }

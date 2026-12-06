@@ -24,7 +24,8 @@ pub use catalog::{
 pub use error::{ConvertError, UpstreamError};
 pub use reasoning::ReasoningFormat;
 pub use transforms::{
-    ModelTransforms, RawTransforms, Transform, TransformConfig, TransformError, Transforms,
+    ModelTransforms, RawTransforms, ResolvedTransform, Transform, TransformConfig, TransformError,
+    Transforms,
 };
 pub use upstream::{EventStream, Upstream};
 

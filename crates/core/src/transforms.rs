@@ -88,11 +88,15 @@ impl TransformError {
     }
 }
 
-#[derive(Debug, Clone)]
-struct ResolvedTransform {
-    id: String,
-    source: String,
-    script: String,
+/// A transform after loading its script from an inline value or a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTransform {
+    /// The identifier used to override a provider transform at the model level.
+    pub id: String,
+    /// Where the script came from, such as `inline` or `file:path`.
+    pub source: String,
+    /// The jq program.
+    pub script: String,
 }
 
 /// A validated set of provider and model transforms.
@@ -119,13 +123,18 @@ impl Transforms {
     /// Apply the effective transforms for `model` to an encoded request body.
     pub fn apply(&self, model: &str, value: Value) -> Result<Value, TransformError> {
         let mut value = value;
-        for transform in self.effective(model) {
+        for transform in self.effective_refs(model) {
             value = run_object(transform, value)?;
         }
         Ok(value)
     }
 
-    fn effective(&self, model: &str) -> Vec<&ResolvedTransform> {
+    /// The transforms that run for `model`, in apply order.
+    pub fn effective(&self, model: &str) -> Vec<ResolvedTransform> {
+        self.effective_refs(model).into_iter().cloned().collect()
+    }
+
+    fn effective_refs(&self, model: &str) -> Vec<&ResolvedTransform> {
         let mut merged: Vec<&ResolvedTransform> = self.provider.iter().collect();
         if let Some(overrides) = self.models.get(model) {
             for transform in overrides {
@@ -404,6 +413,15 @@ mod tests {
             output,
             json!({"model": "other", "reasoning_effort": "high", "kept": true})
         );
+
+        let effective = transforms.effective("deepseek-flash");
+        let ids: Vec<&str> = effective
+            .iter()
+            .map(|transform| transform.id.as_str())
+            .collect();
+        assert_eq!(ids, ["effort", "keep", "add"]);
+        assert_eq!(effective[0].script, r#".reasoning_effort = "max""#);
+        assert_eq!(transforms.effective("other").len(), 2);
     }
 
     #[test]

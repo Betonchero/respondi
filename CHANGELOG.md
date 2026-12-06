@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 - `AGENTS.md` is a concise working contract that links to the detailed docs.
 - The OpenResponses compliance suite is pinned as a git submodule at
   `compliance/openresponses`; `make compliance-mock` and CI use it directly.
+- Added a GHCR release workflow that builds `linux/amd64` and `linux/arm64`
+  images and publishes them on `v*` tags or manual dispatch.
 
 ## [0.3.0] - 2026-12-04
 

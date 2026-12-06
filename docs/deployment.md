@@ -28,6 +28,16 @@ docker buildx build \
   -f docker/Dockerfile -t respondi:local .
 ```
 
+On a `v*` tag, the release workflow publishes a multi-arch manifest to GHCR:
+
+```sh
+docker pull ghcr.io/<owner>/respondi:v0.3.0
+docker pull ghcr.io/<owner>/respondi:latest
+```
+
+Docker selects `linux/amd64` or `linux/arm64` from the manifest. The owner path
+is lowercase, even when the GitHub account name contains uppercase letters.
+
 ## Run
 
 The container binds `0.0.0.0`, so it refuses to start without

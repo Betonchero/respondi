@@ -19,7 +19,7 @@ edition = "2024"
 rust-version = "1.90"
 license = "MIT"
 authors = ["respondi contributors"]
-repository = "https://github.com/respondi/respondi"
+repository = "https://github.com/Betonchero/respondi"
 
 [workspace.dependencies]
 async-trait = "0.1"

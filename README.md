@@ -42,6 +42,19 @@ The project is intentionally narrow: one protocol in, many providers out.
 Compaction and `POST /v1/responses/compact` are the only deferred protocol
 features.
 
+## Container image
+
+Multi-arch images are published to GitHub Container Registry on `v*` tags:
+
+```sh
+docker pull ghcr.io/betonchero/respondi:latest
+docker pull ghcr.io/betonchero/respondi:v0.3.1
+```
+
+Docker selects `linux/amd64` or `linux/arm64` from the manifest.
+
+Package page: [respondi on GHCR](https://github.com/Betonchero/respondi/pkgs/container/respondi)
+
 ## Build
 
 Requires a stable Rust toolchain (edition 2024, MSRV 1.90).

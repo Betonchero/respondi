@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The README and deployment docs link to the published multi-arch GHCR image.
+
 ## [0.3.1] - 2026-12-06
 
 ### Added

@@ -31,12 +31,13 @@ docker buildx build \
 On a `v*` tag, the release workflow publishes a multi-arch manifest to GHCR:
 
 ```sh
-docker pull ghcr.io/<owner>/respondi:v0.3.1
-docker pull ghcr.io/<owner>/respondi:latest
+docker pull ghcr.io/betonchero/respondi:v0.3.1
+docker pull ghcr.io/betonchero/respondi:latest
 ```
 
-Docker selects `linux/amd64` or `linux/arm64` from the manifest. The owner path
-is lowercase, even when the GitHub account name contains uppercase letters.
+Docker selects `linux/amd64` or `linux/arm64` from the manifest.
+
+Package page: [respondi on GHCR](https://github.com/Betonchero/respondi/pkgs/container/respondi)
 
 ## Run
 

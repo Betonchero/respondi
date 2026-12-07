@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format follows
 - The OpenResponses compliance suite is pinned as a git submodule at
   `compliance/openresponses`; `make compliance-mock` and CI use it directly.
 
+### Fixed
+
+- Multi-arch image builds now use the target platform's `TARGETARCH` instead of
+  defaulting the builder to `amd64`, so `linux/arm64` produces an aarch64
+  binary.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

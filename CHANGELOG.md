@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The release workflow builds `linux/amd64` and `linux/arm64` on native GitHub
+  runners and merges the per-architecture digests, removing the QEMU arm64
+  emulation.
 - The README and deployment docs link to the published multi-arch GHCR image.
 
 ## [0.3.1] - 2026-12-06

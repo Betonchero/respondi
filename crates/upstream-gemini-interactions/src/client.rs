@@ -2,8 +2,9 @@
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, future, stream};
-use respondi_core::{EventStream, HeaderSet, Transforms, Upstream, UpstreamError};
+use respondi_core::{EventStream, ExchangeTrace, HeaderSet, Transforms, Upstream, UpstreamError};
 use respondi_ir::{Event, Request, Response};
+use serde_json::Value;
 
 use crate::config::Config;
 
@@ -109,12 +110,45 @@ impl Upstream for GeminiInteractions {
     }
 
     async fn complete(&self, request: Request) -> Result<Response, UpstreamError> {
+        self.complete_inner(request, None).await
+    }
+
+    async fn complete_traced(
+        &self,
+        request: Request,
+        trace: &mut ExchangeTrace,
+    ) -> Result<Response, UpstreamError> {
+        self.complete_inner(request, Some(trace)).await
+    }
+
+    async fn stream(&self, request: Request) -> Result<EventStream, UpstreamError> {
+        self.stream_inner(request, None).await
+    }
+
+    async fn stream_traced(
+        &self,
+        request: Request,
+        trace: &mut ExchangeTrace,
+    ) -> Result<EventStream, UpstreamError> {
+        self.stream_inner(request, Some(trace)).await
+    }
+}
+
+impl GeminiInteractions {
+    async fn complete_inner(
+        &self,
+        request: Request,
+        mut trace: Option<&mut ExchangeTrace>,
+    ) -> Result<Response, UpstreamError> {
         let model = request
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode_with(&request, &model, &self.config.reasoning_format)?;
+        let capture = trace.as_ref().is_some_and(|trace| trace.is_enabled());
+        let before = capture.then(|| payload.clone());
         let payload = self.transforms.apply(&model, payload)?;
+        record_trace(&mut trace, self, &model, before, &payload);
         let headers = self.headers.for_model(&model);
 
         let url = self.endpoint();
@@ -138,13 +172,20 @@ impl Upstream for GeminiInteractions {
         crate::response::decode_with(&bytes, &model, &self.config.reasoning_format)
     }
 
-    async fn stream(&self, request: Request) -> Result<EventStream, UpstreamError> {
+    async fn stream_inner(
+        &self,
+        request: Request,
+        mut trace: Option<&mut ExchangeTrace>,
+    ) -> Result<EventStream, UpstreamError> {
         let model = request
             .model
             .clone()
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode_with(&request, &model, &self.config.reasoning_format)?;
+        let capture = trace.as_ref().is_some_and(|trace| trace.is_enabled());
+        let before = capture.then(|| payload.clone());
         let payload = self.transforms.apply(&model, payload)?;
+        record_trace(&mut trace, self, &model, before, &payload);
         let headers = self.headers.for_model(&model);
 
         let url = self.endpoint();
@@ -173,6 +214,23 @@ impl Upstream for GeminiInteractions {
         let start = stream::once(future::ready(Ok::<Event, UpstreamError>(Event::Start)));
 
         Ok(Box::pin(start.chain(events)))
+    }
+}
+
+fn record_trace(
+    trace: &mut Option<&mut ExchangeTrace>,
+    client: &GeminiInteractions,
+    model: &str,
+    before: Option<Value>,
+    after: &Value,
+) {
+    if let (Some(trace), Some(before)) = (trace.as_deref_mut(), before) {
+        trace.record_request(
+            before,
+            after.clone(),
+            client.headers.info_for(model),
+            client.transforms.effective(model),
+        );
     }
 }
 

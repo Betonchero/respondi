@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use futures_util::{Stream, StreamExt};
-use respondi_core::{assemble, convert, ids};
+use respondi_core::{ExchangeTrace, assemble, convert, ids};
 use respondi_ir::{Item, Part};
 use respondi_protocol::{ResponseResource, StreamingEvent, WebSocketErrorEvent, ws};
 use serde_json::Value;
@@ -20,8 +20,10 @@ use tracing::{Instrument, info, warn};
 
 use crate::conversation;
 use crate::error::ApiError;
+use crate::request_log::RequestLogCapture;
 use crate::routing::{Provenance, response_mut};
 use crate::state::AppState;
+use crate::ui::Activity;
 
 /// The most recent turns kept in one connection's cache.
 const MAX_CACHED_TURNS: usize = 8;
@@ -106,6 +108,7 @@ async fn handle_text_frame(
     let referenced = value
         .as_object()
         .and_then(ws::referenced_previous_response_id);
+    let raw_frame = state.logs_request_body().then(|| value.clone());
 
     let request = match ws::parse_response_create(value) {
         Ok(request) => request,
@@ -214,7 +217,15 @@ async fn handle_text_frame(
         return fail_turn(socket, cache, referenced, ApiError::too_many_requests()).await;
     };
 
-    let events = match route.upstream.stream(ir).await {
+    let mut trace = if state.logs_request_body() {
+        ExchangeTrace::enabled()
+    } else {
+        ExchangeTrace::disabled()
+    };
+    let log_id = state.ui().next_id();
+    let turn_started = Instant::now();
+
+    let events = match route.upstream.stream_traced(ir, &mut trace).await {
         Ok(events) => events,
         Err(error) => {
             state.metrics().record_upstream_error();
@@ -300,6 +311,36 @@ async fn handle_text_frame(
                     return FrameOutcome::Disconnected;
                 }
                 if let Some(response) = terminal {
+                    if state.request_log().is_some() {
+                        let usage = response.usage.as_ref();
+                        let activity = Activity {
+                            id: log_id.clone(),
+                            time: now_millis(),
+                            method: "WS".to_owned(),
+                            path: "/v1/responses".to_owned(),
+                            model: Some(response.model.clone()),
+                            upstream: Some(route.name.clone()),
+                            status: 200,
+                            duration_ms: turn_started.elapsed().as_millis() as u64,
+                            ttfb_ms: None,
+                            stream: true,
+                            finished: true,
+                            input_tokens: usage.map(|usage| usage.input_tokens),
+                            output_tokens: usage.map(|usage| usage.output_tokens),
+                            cached_tokens: usage
+                                .map(|usage| usage.input_tokens_details.cached_tokens),
+                            cost_usd: usage.and_then(|usage| usage.cost_usd),
+                            error: None,
+                            response_id: Some(response.id.clone()),
+                        };
+                        let mut capture = RequestLogCapture::from_trace(&trace);
+                        capture.request = raw_frame.clone();
+                        capture.response = state
+                            .logs_response_body()
+                            .then(|| serde_json::to_value(&response).ok())
+                            .flatten();
+                        crate::request_log::persist(state, activity, capture);
+                    }
                     cache.insert(
                         &response,
                         resolved_input,
@@ -383,6 +424,13 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
             reason: reason.into(),
         })))
         .await;
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn status_for_code(code: &str) -> u16 {

@@ -238,6 +238,28 @@ retention = "7d"
 # Total on-disk budget. Oldest turns are evicted first when it is exceeded.
 max_bytes = 268435456
 
+[request_log]
+# Opt-in request/response body logging, shown in the dashboard Requests page.
+# This is off by default and never touches the response store above.
+enabled = false
+# Capture the client request and the provider-native body as sent. Headers are
+# recorded with `env:` secrets redacted; auth headers are never stored.
+request_body = false
+# Capture the terminal OpenResponses response body.
+response_body = false
+# Separate database file. In a container, mount a writable volume.
+path = "respondi-requests.db"
+# How long a record stays inspectable: "7d", "24h", or "0s" for no expiry.
+retention = "7d"
+# How often expired records are pruned. "0s" disables the background task;
+# startup still prunes.
+cleanup_interval = "10m"
+# Total on-disk budget. Oldest records are evicted first when it is exceeded.
+max_bytes = 268435456
+# Largest captured body, in bytes. A larger body is stored as a truncation
+# marker. 0 disables the cap.
+max_body_bytes = 1048576
+
 [logging]
 level = "info"
 format = "text" # or "json"

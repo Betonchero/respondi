@@ -144,6 +144,26 @@ Persistence for `previous_response_id`. See [persistence](persistence.md).
 backend is enabled but the file is not writable, the server fails at startup
 rather than accepting turns it cannot persist.
 
+## `[request_log]`
+
+Opt-in request and response body logging. See
+[request logging](request-logging.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Master switch. Off means nothing is persisted. |
+| `request_body` | `false` | Store the client request and the provider-native body. |
+| `response_body` | `false` | Store the terminal response body. |
+| `path` | `respondi-requests.db` | Separate database file. |
+| `retention` | `7d` | Duration string; `0s` means no expiry. |
+| `cleanup_interval` | `10m` | Background prune interval; `0s` disables the task. |
+| `max_bytes` | `268435456` (256 MiB) | On-disk budget. Oldest records are evicted first. |
+| `max_body_bytes` | `1048576` (1 MiB) | Per-body cap; larger bodies become a truncation marker. `0` disables the cap. |
+
+The request log is independent of `[store]`. It opens its own file, prunes at
+startup, and writes asynchronously. Auth headers are never stored and `env:`
+header values stay redacted.
+
 ## `[logging]`
 
 | Key | Default | Meaning |

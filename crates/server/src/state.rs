@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use respondi_core::{ReasoningFormat, Upstream as UpstreamTrait};
-use respondi_store::{RedbStore, Store};
+use respondi_store::{RedbRequestLog, RedbStore, RequestLog, Store};
 use respondi_upstream_openai_chat::{Config as AdapterConfig, OpenAiChat};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tracing::warn;
 
 use crate::catalog::CatalogState;
 use crate::config::{Config, ConfigError, Upstream};
@@ -31,6 +32,9 @@ pub struct AppState {
     concurrency: Arc<Semaphore>,
     metrics: Arc<Metrics>,
     store: Option<Arc<dyn Store>>,
+    request_log: Option<Arc<dyn RequestLog>>,
+    log_request_body: bool,
+    log_response_body: bool,
     ui: Arc<UiState>,
 }
 
@@ -79,6 +83,9 @@ impl AppState {
             concurrency: Arc::new(Semaphore::new(config.server.max_concurrent_requests.max(1))),
             metrics: Arc::new(Metrics::default()),
             store: build_store(config)?,
+            request_log: build_request_log(config)?,
+            log_request_body: config.request_log.enabled && config.request_log.request_body,
+            log_response_body: config.request_log.enabled && config.request_log.response_body,
             ui: UiState::from_config(config),
         })
     }
@@ -123,6 +130,9 @@ impl AppState {
             concurrency: Arc::new(Semaphore::new(64)),
             metrics: Arc::new(Metrics::default()),
             store: None,
+            request_log: None,
+            log_request_body: false,
+            log_response_body: false,
             ui,
         }
     }
@@ -130,6 +140,19 @@ impl AppState {
     /// Attach a response store, for tests.
     pub fn with_store(mut self, store: Arc<dyn Store>) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// Attach a request log, for tests.
+    pub fn with_request_log(
+        mut self,
+        log: Arc<dyn RequestLog>,
+        request_body: bool,
+        response_body: bool,
+    ) -> Self {
+        self.request_log = Some(log);
+        self.log_request_body = request_body;
+        self.log_response_body = response_body;
         self
     }
 
@@ -259,6 +282,45 @@ impl AppState {
         self.store.as_ref()
     }
 
+    /// The configured request log, when body logging is enabled.
+    pub fn request_log(&self) -> Option<&Arc<dyn RequestLog>> {
+        self.request_log.as_ref()
+    }
+
+    /// Whether the request log stores client and provider-native request bodies.
+    pub fn logs_request_body(&self) -> bool {
+        self.log_request_body
+    }
+
+    /// Whether the request log stores terminal response bodies.
+    pub fn logs_response_body(&self) -> bool {
+        self.log_response_body
+    }
+
+    /// Spawn the periodic request-log cleanup task.
+    ///
+    /// A zero interval disables the task; startup pruning already happened when
+    /// the log was opened.
+    pub fn start_request_log_cleanup(&self, interval: Duration) {
+        let Some(log) = self.request_log.clone() else {
+            return;
+        };
+        if interval.is_zero() {
+            return;
+        }
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                if let Err(error) = log.prune().await {
+                    warn!(error = %error, "failed to prune the request log");
+                }
+            }
+        });
+    }
+
     /// The embedded dashboard state.
     pub fn ui(&self) -> &Arc<UiState> {
         &self.ui
@@ -279,6 +341,23 @@ fn build_store(config: &Config) -> Result<Option<Arc<dyn Store>>, ConfigError> {
         message: error.to_string(),
     })?;
     Ok(Some(Arc::new(store)))
+}
+
+fn build_request_log(config: &Config) -> Result<Option<Arc<dyn RequestLog>>, ConfigError> {
+    if !config.request_log.enabled() {
+        return Ok(None);
+    }
+    let log = RedbRequestLog::open(
+        &config.request_log.path,
+        config.request_log.retention,
+        config.request_log.max_bytes,
+        config.request_log.max_body_bytes,
+    )
+    .map_err(|error| ConfigError::Invalid {
+        field: "request_log".to_owned(),
+        message: error.to_string(),
+    })?;
+    Ok(Some(Arc::new(log)))
 }
 
 fn fixed_reasoning_format(configured: Option<&str>, default: &str) -> String {

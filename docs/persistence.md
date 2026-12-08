@@ -95,6 +95,12 @@ Back up the store by copying the single database file while the gateway is
 stopped, or by snapshotting the volume. Deleting the file removes all stored
 turns.
 
+## Request log is separate
+
+`[request_log]` is not a second store backend. It writes inspectable bodies to
+its own file, never feeds `previous_response_id`, and is off by default. See
+[request logging](request-logging.md).
+
 ## Compaction
 
 `POST /v1/responses/compact` remains `501 not_implemented`. Item expansion, key

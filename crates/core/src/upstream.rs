@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use futures_util::Stream;
 
 use crate::error::UpstreamError;
+use crate::exchange::ExchangeTrace;
 use respondi_ir::{Event, Request, Response};
 
 /// A stream of neutral events.
@@ -33,6 +34,19 @@ pub trait Upstream: Send + Sync {
     /// Complete a request without streaming.
     async fn complete(&self, request: Request) -> Result<Response, UpstreamError>;
 
+    /// Complete a request, recording the provider-native exchange in `trace`.
+    ///
+    /// The default delegates to [`Upstream::complete`], so a provider that does
+    /// not capture a native body keeps working unchanged.
+    async fn complete_traced(
+        &self,
+        request: Request,
+        trace: &mut ExchangeTrace,
+    ) -> Result<Response, UpstreamError> {
+        let _ = trace;
+        self.complete(request).await
+    }
+
     /// Stream a request.
     ///
     /// Providers that do not implement streaming return an unsupported error.
@@ -41,5 +55,17 @@ pub trait Upstream: Send + Sync {
         Err(UpstreamError::unsupported(
             "streaming is not supported by this upstream yet",
         ))
+    }
+
+    /// Stream a request, recording the provider-native exchange in `trace`.
+    ///
+    /// The default delegates to [`Upstream::stream`].
+    async fn stream_traced(
+        &self,
+        request: Request,
+        trace: &mut ExchangeTrace,
+    ) -> Result<EventStream, UpstreamError> {
+        let _ = trace;
+        self.stream(request).await
     }
 }

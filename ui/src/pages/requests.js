@@ -28,10 +28,11 @@ const streamOptions = [
 ];
 
 export function renderRequests(container) {
+  const logging = Boolean(store.config?.request_log?.enabled);
   container.innerHTML = `
     ${pageHead({
       title: 'Requests',
-      actions: `<span class="chip chip--copper">ring · 500 max</span>`,
+      actions: `<span class="chip chip--copper">${logging ? 'ring + request log' : 'ring · 500 max'}</span>`,
     })}
     <div class="toolbar">
       <div class="search">

@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-//! Optional persistence for stored response turns.
+//! Optional persistence for stored response turns and request logs.
 //!
 //! When a client sends `store: true`, the server writes the resolved turn to
-//! this store so a later request can continue with `previous_response_id`.
+//! the turn store so a later request can continue with
+//! `previous_response_id`. When `[request_log]` is enabled, the server also
+//! writes inspectable exchanges to a separate file.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,6 +15,12 @@ use async_trait::async_trait;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use respondi_ir::Item;
 use serde::{Deserialize, Serialize};
+
+pub mod request_log;
+
+pub use request_log::{
+    RedbRequestLog, RequestLog, RequestLogError, RequestLogRecord, TraceHeader, TraceTransform,
+};
 
 const TURNS: TableDefinition<&str, &[u8]> = TableDefinition::new("turns");
 const EXPIRY: TableDefinition<&[u8], u64> = TableDefinition::new("expiry");

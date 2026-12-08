@@ -14,6 +14,8 @@ the working contract for changes in this repository; details live in `docs/`.
 - [Transforms](docs/transforms.md) before writing or changing jq scripts.
 - [Request headers](docs/request-headers.md) for per-upstream and per-model
   extra headers.
+- [Request logging](docs/request-logging.md) for opt-in body capture and the
+  dashboard inspector.
 - [Reasoning](docs/reasoning.md) for provenance and replay rules.
 - [Media](docs/media.md), [persistence](docs/persistence.md), and
   [catalog](docs/catalog.md) for those subsystems.

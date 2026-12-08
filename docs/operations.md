@@ -6,8 +6,10 @@ request IDs to run the gateway.
 ## Dashboard
 
 The binary serves a read-only operator dashboard at `/ui/`. It shows live
-traffic, routing, the model catalog, store state, and redacted configuration. It
-never retains request or response bodies, headers, or secrets.
+traffic, routing, the model catalog, store state, and redacted configuration.
+The live ring never retains request or response bodies, headers, or secrets.
+When `[request_log]` is enabled, captured bodies live in a separate database
+and appear in the inspector; auth headers are never stored.
 
 - Static assets are public.
 - `/ui/api/*` requires `server.api_key` when one is configured. The dashboard
@@ -30,8 +32,9 @@ The dashboard uses these read-only endpoints:
 |---|---|
 | `/ui/api/overview` | Live activity, totals, and health summary. |
 | `/ui/api/providers` | Configured upstreams, routes, and last activity. |
-| `/ui/api/requests` | Recent request metadata, filterable and paginated. |
-| `/ui/api/requests/{id}` | One request's routing, usage, timing, and error. |
+| `/ui/api/requests` | Recent request metadata, merged with persisted records. |
+| `/ui/api/requests/{id}` | One request's routing, usage, timing, error, and captured bodies. |
+| `/ui/api/requests/{id}/preview` | Replay stored transforms against a captured native body. |
 | `/ui/api/models` | The catalog snapshot, including model scripts and filters. |
 | `/ui/api/config` | Redacted configuration. |
 | `/ui/api/events` | Server-Sent Events for live activity and totals. |
@@ -41,8 +44,14 @@ method, path, model, upstream, status, duration, TTFB, stream flag, token usage,
 cost, and error. It never carries request or response bodies, headers, or
 secrets.
 
-The dashboard is read-only: it does not create responses, edit configuration, or
-replay requests.
+When `[request_log]` is enabled, persisted records add the captured bodies,
+provider-native request, effective transforms, and redacted headers. They merge
+into the same Requests page and stay available across restarts until retention
+or the byte budget removes them.
+
+The dashboard is read-only: it does not create responses or edit configuration.
+The inspector replays stored jq transforms locally to explain a record; it does
+not resend the request to an upstream.
 
 ### Product and design notes
 

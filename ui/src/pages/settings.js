@@ -18,6 +18,7 @@ export function renderSettings(container) {
   }
 
   const storeInfo = config.store;
+  const requestLog = config.request_log || {};
   const disk = store.overview?.store;
   const hasBudget = storeInfo.max_bytes > 0 && disk?.bytes != null;
   const pct = hasBudget ? Math.min(100, Math.round((disk.bytes / storeInfo.max_bytes) * 100)) : 0;
@@ -113,6 +114,30 @@ export function renderSettings(container) {
             <dt>On disk</dt><dd>${disk?.bytes == null ? '—' : formatBytes(disk.bytes)}</dd>
           </dl>
           ${hasBudget ? `<div class="meter stack-sm" aria-hidden="true"><div class="meter__fill" style="--pct: ${pct}%"></div></div>` : ''}
+        </div>
+      </section>
+
+      <section class="panel panel--wide">
+        <div class="panel__head">
+          <h2 class="panel__title">Request log</h2>
+          <span class="panel__meta">${requestLog.enabled ? 'body capture on' : 'off'}</span>
+        </div>
+        <div class="panel__body">
+          <dl class="kv">
+            <dt>Enabled</dt><dd>${requestLog.enabled ? 'yes' : 'no'}</dd>
+            <dt>Request body</dt><dd>${requestLog.request_body ? 'stored' : 'not stored'}</dd>
+            <dt>Response body</dt><dd>${requestLog.response_body ? 'stored' : 'not stored'}</dd>
+            <dt>Path</dt><dd>${escapeHtml(requestLog.path || '—')}</dd>
+            <dt>Retention</dt><dd>${humanDuration(requestLog.retention_secs)}</dd>
+            <dt>Cleanup</dt><dd>${requestLog.cleanup_interval_secs ? humanDuration(requestLog.cleanup_interval_secs) : 'disabled'}</dd>
+            <dt>Budget</dt><dd>${requestLog.max_bytes ? formatBytes(requestLog.max_bytes) : 'none'}</dd>
+            <dt>Body cap</dt><dd>${requestLog.max_body_bytes ? formatBytes(requestLog.max_body_bytes) : 'none'}</dd>
+          </dl>
+          ${
+            requestLog.enabled
+              ? ''
+              : `<div class="warn stack-sm">Request logging is off. Turn on <code>[request_log]</code> to inspect bodies after the fact.</div>`
+          }
         </div>
       </section>
 

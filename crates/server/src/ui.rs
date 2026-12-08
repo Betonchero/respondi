@@ -17,13 +17,15 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use respondi_core::{
-    HeaderInfo, HeaderSet, ResolvedTransform, Transforms, Upstream as UpstreamTrait,
+    HeaderInfo, HeaderSet, ResolvedTransform, Transform, TransformConfig, Transforms,
+    Upstream as UpstreamTrait,
 };
+use respondi_store::RequestLogRecord;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -85,6 +87,31 @@ pub struct Activity {
     pub error: Option<String>,
     /// The OpenResponses response id, when one was minted.
     pub response_id: Option<String>,
+}
+
+impl Activity {
+    /// Rebuild the list row for a persisted request.
+    pub fn from_record(record: &RequestLogRecord) -> Self {
+        Self {
+            id: record.id.clone(),
+            time: record.created_at,
+            method: record.method.clone(),
+            path: record.path.clone(),
+            model: record.model.clone(),
+            upstream: record.upstream.clone(),
+            status: record.status,
+            duration_ms: record.duration_ms,
+            ttfb_ms: record.ttfb_ms,
+            stream: record.stream,
+            finished: true,
+            input_tokens: record.input_tokens,
+            output_tokens: record.output_tokens,
+            cached_tokens: record.cached_tokens,
+            cost_usd: record.cost_usd,
+            error: record.error.clone(),
+            response_id: record.response_id.clone(),
+        }
+    }
 }
 
 /// A partial update to an in-flight activity.
@@ -191,6 +218,8 @@ pub struct UiConfig {
     pub catalog: CatalogInfo,
     /// Store settings.
     pub store: StoreInfo,
+    /// Request log settings.
+    pub request_log: RequestLogInfo,
     /// Configured upstreams.
     pub upstreams: Vec<UpstreamInfo>,
 }
@@ -234,6 +263,27 @@ pub struct StoreInfo {
     pub retention_secs: u64,
     /// The on-disk budget.
     pub max_bytes: u64,
+}
+
+/// Request log settings.
+#[derive(Clone, Debug, Serialize)]
+pub struct RequestLogInfo {
+    /// Whether request logging is on.
+    pub enabled: bool,
+    /// Whether request bodies are stored.
+    pub request_body: bool,
+    /// Whether response bodies are stored.
+    pub response_body: bool,
+    /// The database path.
+    pub path: String,
+    /// Retention in seconds; zero means no expiry.
+    pub retention_secs: u64,
+    /// The cleanup interval in seconds; zero disables the task.
+    pub cleanup_interval_secs: u64,
+    /// The on-disk budget.
+    pub max_bytes: u64,
+    /// The per-body cap; zero means no cap.
+    pub max_body_bytes: u64,
 }
 
 /// One configured upstream.
@@ -364,6 +414,16 @@ impl UiConfig {
                 retention_secs: config.store.retention.as_secs(),
                 max_bytes: config.store.max_bytes,
             },
+            request_log: RequestLogInfo {
+                enabled: config.request_log.enabled(),
+                request_body: config.request_log.request_body,
+                response_body: config.request_log.response_body,
+                path: config.request_log.path.clone(),
+                retention_secs: config.request_log.retention.as_secs(),
+                cleanup_interval_secs: config.request_log.cleanup_interval.as_secs(),
+                max_bytes: config.request_log.max_bytes,
+                max_body_bytes: config.request_log.max_body_bytes,
+            },
             upstreams,
         }
     }
@@ -421,6 +481,16 @@ impl UiConfig {
                 path: String::new(),
                 retention_secs: 0,
                 max_bytes: 0,
+            },
+            request_log: RequestLogInfo {
+                enabled: false,
+                request_body: false,
+                response_body: false,
+                path: String::new(),
+                retention_secs: 0,
+                cleanup_interval_secs: 0,
+                max_bytes: 0,
+                max_body_bytes: 0,
             },
             upstreams: infos,
         }
@@ -750,62 +820,30 @@ impl UiState {
 
     /// Filter the activity log.
     pub fn list(&self, query: &RequestQuery) -> Vec<Activity> {
-        let limit = query.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
-        let needle = query.q.as_deref().map(str::to_lowercase);
-        let status = query.status.as_deref();
-
-        self.log
+        let activities: Vec<Activity> = self
+            .log
             .lock()
             .expect("activity log")
             .iter()
-            .filter(|activity| {
-                if let Some(upstream) = &query.upstream
-                    && activity.upstream.as_deref() != Some(upstream.as_str())
-                {
-                    return false;
-                }
-                if let Some(stream) = query.stream
-                    && activity.stream != stream
-                {
-                    return false;
-                }
-                match status {
-                    Some("error") => {
-                        if activity.status < 400 && activity.error.is_none() {
-                            return false;
-                        }
-                    }
-                    Some("ok") => {
-                        if !activity.finished || activity.status >= 400 || activity.error.is_some()
-                        {
-                            return false;
-                        }
-                    }
-                    Some("pending") if activity.finished => {
-                        return false;
-                    }
-                    _ => {}
-                }
-                if let Some(needle) = &needle {
-                    let haystack = [
-                        activity.id.as_str(),
-                        activity.path.as_str(),
-                        activity.model.as_deref().unwrap_or_default(),
-                        activity.upstream.as_deref().unwrap_or_default(),
-                        activity.response_id.as_deref().unwrap_or_default(),
-                        activity.error.as_deref().unwrap_or_default(),
-                    ]
-                    .join(" ")
-                    .to_lowercase();
-                    if !haystack.contains(needle) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .take(limit)
             .cloned()
-            .collect()
+            .collect();
+        filter_activities(activities, query)
+    }
+
+    /// Merge persisted records into the live ring and filter the result.
+    ///
+    /// A live ring entry wins over a persisted copy of the same id, so an
+    /// in-flight request keeps its current status.
+    pub fn merged(&self, query: &RequestQuery, mut persisted: Vec<Activity>) -> Vec<Activity> {
+        let log = self.log.lock().expect("activity log");
+        for activity in log.iter().cloned() {
+            match persisted.iter_mut().find(|entry| entry.id == activity.id) {
+                Some(entry) => *entry = activity,
+                None => persisted.push(activity),
+            }
+        }
+        drop(log);
+        filter_activities(persisted, query)
     }
 
     fn provider_views(&self, catalog: &crate::catalog::CatalogState) -> Vec<Value> {
@@ -878,6 +916,62 @@ impl UiState {
     }
 }
 
+fn filter_activities(mut activities: Vec<Activity>, query: &RequestQuery) -> Vec<Activity> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+    let needle = query.q.as_deref().map(str::to_lowercase);
+    let status = query.status.as_deref();
+
+    activities.sort_by_key(|activity| std::cmp::Reverse(activity.time));
+    activities
+        .into_iter()
+        .filter(|activity| {
+            if let Some(upstream) = &query.upstream
+                && activity.upstream.as_deref() != Some(upstream.as_str())
+            {
+                return false;
+            }
+            if let Some(stream) = query.stream
+                && activity.stream != stream
+            {
+                return false;
+            }
+            match status {
+                Some("error") => {
+                    if activity.status < 400 && activity.error.is_none() {
+                        return false;
+                    }
+                }
+                Some("ok") => {
+                    if !activity.finished || activity.status >= 400 || activity.error.is_some() {
+                        return false;
+                    }
+                }
+                Some("pending") if activity.finished => {
+                    return false;
+                }
+                _ => {}
+            }
+            if let Some(needle) = &needle {
+                let haystack = [
+                    activity.id.as_str(),
+                    activity.path.as_str(),
+                    activity.model.as_deref().unwrap_or_default(),
+                    activity.upstream.as_deref().unwrap_or_default(),
+                    activity.response_id.as_deref().unwrap_or_default(),
+                    activity.error.as_deref().unwrap_or_default(),
+                ]
+                .join(" ")
+                .to_lowercase();
+                if !haystack.contains(needle) {
+                    return false;
+                }
+            }
+            true
+        })
+        .take(limit)
+        .collect()
+}
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -907,6 +1001,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/ui/api/providers", get(providers))
         .route("/ui/api/requests", get(list_requests))
         .route("/ui/api/requests/{id}", get(request_detail))
+        .route("/ui/api/requests/{id}/preview", post(preview_request))
         .route("/ui/api/models", get(list_models))
         .route("/ui/api/config", get(config))
         .route("/ui/api/events", get(events))
@@ -1057,22 +1152,118 @@ async fn list_requests(
     State(state): State<AppState>,
     Query(query): Query<RequestQuery>,
 ) -> Json<Value> {
-    Json(json!({ "requests": state.ui().list(&query) }))
+    let persisted = match state.request_log() {
+        Some(log) => log
+            .list(MAX_LIMIT)
+            .await
+            .map(|records| records.iter().map(Activity::from_record).collect())
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Json(json!({ "requests": state.ui().merged(&query, persisted) }))
 }
 
 async fn request_detail(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.ui().activity(&id) {
-        Some(activity) => Json(json!({ "request": activity })).into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
+    let activity = state.ui().activity(&id);
+    let record = match state.request_log() {
+        Some(log) => log.get(&id).await.ok().flatten(),
+        None => None,
+    };
+
+    let activity = match (activity, &record) {
+        (Some(activity), _) => activity,
+        (None, Some(record)) => Activity::from_record(record),
+        (None, None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({
+                    "error": {
+                        "code": "not_found",
+                        "message": "no such request",
+                    }
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let log = record.as_ref().map(request_log_payload);
+    Json(json!({ "request": activity, "log": log })).into_response()
+}
+
+fn request_log_payload(record: &RequestLogRecord) -> Value {
+    json!({
+        "request_body": record.request_body,
+        "response_body": record.response_body,
+        "upstream_request": record.upstream_request,
+        "upstream_request_before": record.upstream_request_before,
+        "headers": record.headers,
+        "transforms": record.transforms,
+    })
+}
+
+/// The transforms a preview should run.
+#[derive(Debug, Default, Deserialize)]
+struct PreviewRequest {
+    /// Transform ids to apply, in stored order. Absent means every transform.
+    #[serde(default)]
+    transforms: Option<Vec<String>>,
+}
+
+async fn preview_request(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(preview): Json<PreviewRequest>,
+) -> Response {
+    let Some(log) = state.request_log() else {
+        return api_not_found().await;
+    };
+    let Some(record) = log.get(&id).await.ok().flatten() else {
+        return api_not_found().await;
+    };
+    let Some(before) = record.upstream_request_before else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({
                 "error": {
-                    "code": "not_found",
-                    "message": "no such request",
+                    "code": "not_captured",
+                    "message": "the native request body was not captured",
                 }
             })),
         )
-            .into_response(),
+            .into_response();
+    };
+
+    let selected = preview.transforms;
+    let transforms: Vec<Transform> = record
+        .transforms
+        .iter()
+        .filter(|transform| {
+            selected
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|id| id == &transform.id))
+        })
+        .map(|transform| Transform {
+            id: transform.id.clone(),
+            script: Some(transform.script.clone()),
+            path: None,
+        })
+        .collect();
+
+    let config = TransformConfig {
+        request_transforms: transforms,
+        ..TransformConfig::default()
+    };
+    let compiled = match Transforms::compile(&config, std::path::Path::new("")) {
+        Ok(compiled) => compiled,
+        Err(error) => {
+            return Json(json!({ "body": before, "error": error.to_string() })).into_response();
+        }
+    };
+
+    match compiled.apply(record.model.as_deref().unwrap_or_default(), before.clone()) {
+        Ok(body) => Json(json!({ "body": body })).into_response(),
+        Err(error) => Json(json!({ "body": before, "error": error.to_string() })).into_response(),
     }
 }
 

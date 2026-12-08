@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Opt-in persistent request/response body logging in a separate `redb` file,
+  configured with `[request_log]`. The Requests page merges persisted records
+  with the live ring, and an inspector shows the OpenResponses request, the
+  native upstream body, the applied transforms, and the terminal response.
+  Transforms can be toggled to replay the stored jq scripts through
+  `POST /ui/api/requests/{id}/preview`. Auth headers are never stored and
+  `env:` values stay redacted.
 - Per-upstream and per-model extra HTTP headers, configured as
   `upstreams.<name>.headers` and
   `upstreams.<name>.models.<model>.headers`. Headers reach every adapter on

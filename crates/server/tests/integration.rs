@@ -32,6 +32,37 @@ async fn post(app: axum::Router, body: Value) -> (StatusCode, Value) {
     (status, value)
 }
 
+async fn get(app: axum::Router, uri: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let value = serde_json::from_slice(&bytes).expect("json");
+    (status, value)
+}
+
+async fn send_json(app: axum::Router, uri: &str, body: Value) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let value = serde_json::from_slice(&bytes).expect("json");
+    (status, value)
+}
+
 fn state(base_url: String) -> AppState {
     let config = Config {
         upstreams: BTreeMap::from([(
@@ -1184,4 +1215,201 @@ async fn rejects_too_many_media_parts() {
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn streaming_logs_the_terminal_response() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"id\":\"chatcmpl_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" there\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().expect("tempdir");
+    let config = Config {
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                base_url: server.uri(),
+                ..Default::default()
+            },
+        )]),
+        request_log: respondi_server::config::RequestLogConfig {
+            enabled: true,
+            request_body: true,
+            response_body: true,
+            path: dir.path().join("requests.db").display().to_string(),
+            retention: Duration::ZERO,
+            cleanup_interval: Duration::ZERO,
+            max_bytes: 1 << 20,
+            max_body_bytes: 0,
+        },
+        ..Default::default()
+    };
+    let app = app(AppState::from_config(&config).expect("state"));
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/responses")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "gpt-test", "input": "hello", "stream": true}).to_string(),
+        ))
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert!(String::from_utf8_lossy(&bytes).contains("response.completed"));
+
+    let id = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (_, body) = get(app.clone(), "/ui/api/requests?limit=10").await;
+            if let Some(id) = body["requests"][0]["id"].as_str() {
+                return id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("request log record");
+
+    let (status, detail) = get(app, &format!("/ui/api/requests/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["request"]["stream"], true);
+    assert_eq!(detail["log"]["request_body"]["input"], "hello");
+    assert_eq!(
+        detail["log"]["response_body"]["output"][0]["content"][0]["text"],
+        "Hello there"
+    );
+}
+
+#[tokio::test]
+async fn persists_bodies_and_previews_transforms() {
+    use respondi_core::{Transform, TransformConfig};
+    use respondi_server::config::RequestLogConfig;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_1",
+            "model": "gpt-test",
+            "choices": [{
+                "message": {"role": "assistant", "content": "logged"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}
+        })))
+        .mount(&server)
+        .await;
+
+    let dir = TempDir::new().expect("tempdir");
+    let config = Config {
+        upstreams: BTreeMap::from([(
+            "openai".to_owned(),
+            Upstream {
+                base_url: server.uri(),
+                api_key: Some("test-key".to_owned()),
+                request_transforms: TransformConfig {
+                    headers: BTreeMap::from([
+                        ("X-Custom".to_owned(), "visible".to_owned()),
+                        ("X-Secret".to_owned(), "env:HOME".to_owned()),
+                    ]),
+                    request_transforms: vec![Transform {
+                        id: "add-marker".to_owned(),
+                        script: Some(r#".x_marker = true"#.to_owned()),
+                        path: None,
+                    }],
+                    ..TransformConfig::default()
+                },
+                ..Default::default()
+            },
+        )]),
+        request_log: RequestLogConfig {
+            enabled: true,
+            request_body: true,
+            response_body: true,
+            path: dir.path().join("requests.db").display().to_string(),
+            retention: Duration::ZERO,
+            cleanup_interval: Duration::ZERO,
+            max_bytes: 1 << 20,
+            max_body_bytes: 0,
+        },
+        ..Default::default()
+    };
+    let app = app(AppState::from_config(&config).expect("state"));
+
+    let (status, _) = post(app.clone(), json!({"model": "gpt-test", "input": "hello"})).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let id = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (_, body) = get(app.clone(), "/ui/api/requests?limit=10").await;
+            if let Some(id) = body["requests"][0]["id"].as_str() {
+                return id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("request log record");
+
+    let (status, detail) = get(app.clone(), &format!("/ui/api/requests/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["request"]["id"], id);
+    assert_eq!(detail["log"]["request_body"]["input"], "hello");
+    assert_eq!(
+        detail["log"]["upstream_request_before"]["x_marker"],
+        Value::Null
+    );
+    assert_eq!(detail["log"]["upstream_request"]["x_marker"], true);
+    assert_eq!(detail["log"]["transforms"][0]["id"], "add-marker");
+    assert_eq!(detail["log"]["headers"][0]["name"], "X-Custom");
+    assert_eq!(detail["log"]["headers"][0]["value"], "visible");
+    assert_eq!(detail["log"]["headers"][1]["name"], "X-Secret");
+    assert_eq!(detail["log"]["headers"][1]["value"], Value::Null);
+    assert_eq!(detail["log"]["headers"][1]["secret"], true);
+    assert_eq!(detail["log"]["headers"][1]["source"], "env:HOME");
+    assert_eq!(
+        detail["log"]["response_body"]["output"][0]["content"][0]["text"],
+        "logged"
+    );
+
+    let (status, preview) = send_json(
+        app.clone(),
+        &format!("/ui/api/requests/{id}/preview"),
+        json!({"transforms": []}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["body"]["x_marker"], Value::Null);
+
+    let (status, preview) = send_json(
+        app,
+        &format!("/ui/api/requests/{id}/preview"),
+        json!({"transforms": ["add-marker"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["body"]["x_marker"], true);
+}
+
+#[tokio::test]
+async fn request_logging_is_off_by_default() {
+    let server = MockServer::start().await;
+    let state = state(server.uri());
+    assert!(state.request_log().is_none());
+    assert!(!state.logs_request_body());
+    assert!(!state.logs_response_body());
 }

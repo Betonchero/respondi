@@ -15,7 +15,7 @@ use respondi_ir::{
 };
 use respondi_protocol::StreamingEvent;
 use respondi_server::{AppState, app};
-use respondi_store::RedbStore;
+use respondi_store::{RedbRequestLog, RedbStore, RequestLog};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
@@ -555,6 +555,51 @@ fn state_with_store(upstream: MockUpstream, dir: &TempDir) -> AppState {
     let store =
         RedbStore::open(dir.path().join("respondi.db"), Duration::ZERO, 1 << 20).expect("store");
     AppState::new(Arc::new(upstream), None).with_store(Arc::new(store))
+}
+
+#[tokio::test]
+async fn websocket_turns_are_logged() {
+    let upstream = MockUpstream::default();
+    let dir = TempDir::new().expect("tempdir");
+    let log = Arc::new(
+        RedbRequestLog::open(dir.path().join("requests.db"), Duration::ZERO, 1 << 20, 0)
+            .expect("log"),
+    );
+    let state = AppState::new(Arc::new(upstream), None).with_request_log(log.clone(), true, true);
+    let url = spawn(state).await;
+    let mut socket = connect(&url).await;
+
+    send(
+        &mut socket,
+        json!({"type": "response.create", "model": "gpt-test", "input": "hello"}),
+    )
+    .await;
+    let (_, terminal) = read_turn(&mut socket).await;
+    assert_eq!(terminal["type"], "response.completed");
+
+    let record = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some(record) = log.list(10).await.expect("list").into_iter().next() {
+                return record;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("request log record");
+
+    assert_eq!(record.method, "WS");
+    assert_eq!(record.path, "/v1/responses");
+    assert_eq!(record.model.as_deref(), Some("gpt-test"));
+    assert_eq!(
+        record.request_body.as_ref().expect("request")["input"],
+        "hello"
+    );
+    assert_eq!(
+        record.response_body.as_ref().expect("response")["output"][0]["content"][0]["text"],
+        "echo: hello"
+    );
+    assert_eq!(record.status, 200);
 }
 
 #[tokio::test]

@@ -35,6 +35,8 @@ The project is intentionally narrow: one protocol in, many providers out.
 - TOML configuration with environment overrides, per-upstream and per-model jq
   request transforms and extra HTTP headers, and an optional `GET /v1/models`
   catalog extension.
+- Opt-in request/response body logging in a separate `redb` file, with a
+  dashboard inspector that replays stored transforms.
 - A read-only operator dashboard at `/ui/`, health checks, structured logs,
   in-process metrics, and request IDs.
 - A static musl Docker image on distroless: non-root, read-only root filesystem,
@@ -156,6 +158,7 @@ configuration. Build the frontend with `make ui`.
 | [docs/upstreams.md](docs/upstreams.md) | Adapter behavior and provider mapping tables. |
 | [docs/transforms.md](docs/transforms.md) | How jq request transforms run, order, and precedence. |
 | [docs/request-headers.md](docs/request-headers.md) | Per-upstream and per-model extra HTTP headers. |
+| [docs/request-logging.md](docs/request-logging.md) | Opt-in request/response body logging and the dashboard inspector. |
 | [docs/reasoning.md](docs/reasoning.md) | Reasoning fields, provenance, replay, and prompt caching. |
 | [docs/media.md](docs/media.md) | Image, file, and video inputs; limits and store safety. |
 | [docs/persistence.md](docs/persistence.md) | `previous_response_id` and the optional `redb` store. |

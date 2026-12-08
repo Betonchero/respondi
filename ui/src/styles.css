@@ -1179,6 +1179,120 @@ tbody tr:hover {
   overflow-wrap: anywhere;
 }
 
+/* Inspect ---------------------------------------------------------------- */
+
+.inspect {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+.inspect__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.inspect__pane {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.inspect__pane--wide {
+  grid-column: 1 / -1;
+}
+
+.inspect__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.inspect__head .muted {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.inspect__code {
+  max-height: 320px;
+  overflow: auto;
+  background: var(--paper);
+}
+
+.inspect__section {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.inspect__label {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.inspect__headers {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+
+.inspect__headers li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inspect__value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.inspect__error {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+}
+
+.transform-list {
+  display: grid;
+  gap: 4px;
+}
+
+.transform-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.transform-toggle input {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .inspect__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Models ----------------------------------------------------------------- */
 
 .cap {

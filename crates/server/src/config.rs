@@ -29,6 +29,9 @@ pub struct Config {
     /// Optional persistence for `previous_response_id` continuation.
     #[serde(default)]
     pub store: StoreConfig,
+    /// Opt-in persistence for request and response bodies.
+    #[serde(default)]
+    pub request_log: RequestLogConfig,
 }
 
 /// HTTP server settings.
@@ -447,6 +450,108 @@ fn default_store_max_bytes() -> u64 {
     256 * 1024 * 1024
 }
 
+/// Opt-in persistence for inspectable request and response bodies.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RequestLogConfig {
+    /// Whether to persist exchanges at all. Off by default.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether to persist the client request and the provider-native body.
+    #[serde(default)]
+    pub request_body: bool,
+    /// Whether to persist the terminal response body.
+    #[serde(default)]
+    pub response_body: bool,
+    /// The database file.
+    #[serde(default = "default_request_log_path")]
+    pub path: String,
+    /// How long a record stays inspectable. `0s` means no expiry.
+    #[serde(default = "default_request_log_retention", with = "humantime_serde")]
+    pub retention: Duration,
+    /// How often expired records are pruned. `0s` disables the background task.
+    #[serde(
+        default = "default_request_log_cleanup_interval",
+        with = "humantime_serde"
+    )]
+    pub cleanup_interval: Duration,
+    /// The total on-disk budget for the request log.
+    #[serde(default = "default_request_log_max_bytes")]
+    pub max_bytes: u64,
+    /// The largest captured body, in bytes. `0` disables the cap.
+    #[serde(default = "default_request_log_max_body_bytes")]
+    pub max_body_bytes: u64,
+}
+
+impl Default for RequestLogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            request_body: false,
+            response_body: false,
+            path: default_request_log_path(),
+            retention: default_request_log_retention(),
+            cleanup_interval: default_request_log_cleanup_interval(),
+            max_bytes: default_request_log_max_bytes(),
+            max_body_bytes: default_request_log_max_body_bytes(),
+        }
+    }
+}
+
+impl RequestLogConfig {
+    /// Whether the request log is enabled.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.enabled && self.path.trim().is_empty() {
+            return Err(ConfigError::Invalid {
+                field: "request_log.path".to_owned(),
+                message: "a path is required when the request log is enabled".to_owned(),
+            });
+        }
+        if !self.retention.is_zero() && self.retention.as_secs() == 0 {
+            return Err(ConfigError::Invalid {
+                field: "request_log.retention".to_owned(),
+                message: "retention must be zero or at least one second".to_owned(),
+            });
+        }
+        if !self.cleanup_interval.is_zero() && self.cleanup_interval.as_secs() == 0 {
+            return Err(ConfigError::Invalid {
+                field: "request_log.cleanup_interval".to_owned(),
+                message: "cleanup_interval must be zero or at least one second".to_owned(),
+            });
+        }
+        if self.enabled && self.max_bytes == 0 {
+            return Err(ConfigError::Invalid {
+                field: "request_log.max_bytes".to_owned(),
+                message: "max_bytes must be greater than zero".to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn default_request_log_path() -> String {
+    "respondi-requests.db".to_owned()
+}
+
+fn default_request_log_retention() -> Duration {
+    Duration::from_secs(7 * 24 * 60 * 60)
+}
+
+fn default_request_log_cleanup_interval() -> Duration {
+    Duration::from_secs(10 * 60)
+}
+
+fn default_request_log_max_bytes() -> u64 {
+    256 * 1024 * 1024
+}
+
+fn default_request_log_max_body_bytes() -> u64 {
+    1024 * 1024
+}
+
 /// Logging settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Logging {
@@ -693,7 +798,8 @@ impl Config {
                     .to_owned(),
             });
         }
-        self.store.validate()
+        self.store.validate()?;
+        self.request_log.validate()
     }
 
     fn resolve_secrets(&mut self) -> Result<(), ConfigError> {
@@ -848,6 +954,68 @@ mod tests {
         assert!(matches!(
             config.store.validate(),
             Err(ConfigError::Invalid { field, .. }) if field == "store.backend"
+        ));
+    }
+
+    #[test]
+    fn request_log_defaults_are_off() {
+        let config = Config::default();
+        assert!(!config.request_log.enabled);
+        assert!(!config.request_log.request_body);
+        assert!(!config.request_log.response_body);
+        assert_eq!(config.request_log.max_bytes, 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn request_log_parses_bodies_and_durations() {
+        let config: Config = toml::from_str(
+            r#"
+            [request_log]
+            enabled = true
+            request_body = true
+            response_body = true
+            path = "/data/requests.db"
+            retention = "2h"
+            cleanup_interval = "30s"
+            max_bytes = 1048576
+            max_body_bytes = 4096
+            "#,
+        )
+        .expect("config");
+        config.request_log.validate().expect("valid");
+        assert!(config.request_log.enabled());
+        assert!(config.request_log.request_body);
+        assert!(config.request_log.response_body);
+        assert_eq!(config.request_log.retention, Duration::from_secs(7200));
+        assert_eq!(config.request_log.cleanup_interval, Duration::from_secs(30));
+        assert_eq!(config.request_log.max_body_bytes, 4096);
+    }
+
+    #[test]
+    fn request_log_rejects_invalid_limits() {
+        let config: Config = toml::from_str(
+            r#"
+            [request_log]
+            enabled = true
+            max_bytes = 0
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.request_log.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "request_log.max_bytes"
+        ));
+
+        let config: Config = toml::from_str(
+            r#"
+            [request_log]
+            cleanup_interval = "500ms"
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.request_log.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "request_log.cleanup_interval"
         ));
     }
 

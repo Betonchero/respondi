@@ -11,13 +11,14 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::StreamExt;
-use respondi_core::{Catalog, assemble, convert, ids};
+use respondi_core::{Catalog, ExchangeTrace, assemble, convert, ids};
 use respondi_protocol::{CreateResponseBody, ResponseResource, StreamingEvent, encode_event};
 use serde_json::{Value, json};
 use tracing::Instrument;
 
 use crate::conversation;
 use crate::error::{ApiError, ApiErrorInfo};
+use crate::request_log::RequestLogCapture;
 use crate::routing::{Provenance, response_mut};
 use crate::state::AppState;
 use crate::ui::{ActivityUpdate, RequestId};
@@ -76,6 +77,11 @@ async fn create_response(
 
     let request: CreateResponseBody = serde_json::from_slice(&bytes)?;
     request.validate()?;
+
+    let raw_request = state
+        .logs_request_body()
+        .then(|| serde_json::from_slice::<Value>(&bytes).ok())
+        .flatten();
 
     let should_store = request.store == Some(true);
     if should_store && state.store().is_none() {
@@ -142,9 +148,15 @@ async fn create_response(
         .try_acquire()
         .ok_or_else(ApiError::too_many_requests)?;
 
+    let mut trace = if state.logs_request_body() {
+        ExchangeTrace::enabled()
+    } else {
+        ExchangeTrace::disabled()
+    };
+
     if ir_request.stream {
         state.metrics().record_stream();
-        let events = match route.upstream.stream(ir_request).await {
+        let events = match route.upstream.stream_traced(ir_request, &mut trace).await {
             Ok(events) => events,
             Err(error) => {
                 state.metrics().record_upstream_error();
@@ -158,6 +170,9 @@ async fn create_response(
         let parent_id = parent_id.clone();
         let ui = state.ui().clone();
         let activity_id = activity_id.clone();
+        let log_state = state.clone();
+        let trace = std::sync::Arc::new(trace);
+        let raw_request = std::sync::Arc::new(raw_request);
         let frames = assemble::assemble(
             events,
             id,
@@ -175,7 +190,11 @@ async fn create_response(
             let requested_display = requested_display.clone();
             let ui = ui.clone();
             let activity_id = activity_id.clone();
+            let log_state = log_state.clone();
+            let raw_request = raw_request.clone();
+            let trace = trace.clone();
             async move {
+                let mut terminal_body = None;
                 if let Some(response) = response_mut(&mut event) {
                     let served = if response.model.is_empty() {
                         route.model.clone()
@@ -203,10 +222,21 @@ async fn create_response(
                     } else {
                         false
                     };
+                    if log_state.logs_response_body() {
+                        terminal_body = serde_json::to_value(&*response).ok();
+                    }
                 } else if let StreamingEvent::ResponseFailed { response, .. } = &mut event {
                     response.store = false;
                 }
                 crate::ui::record_terminal(&ui, &activity_id, &event);
+                if log_state.request_log().is_some()
+                    && let Some(activity) = ui.activity(&activity_id)
+                {
+                    let mut capture = RequestLogCapture::from_trace(&trace);
+                    capture.request = raw_request.as_ref().clone();
+                    capture.response = terminal_body;
+                    crate::request_log::persist(&log_state, activity, capture);
+                }
                 event
             }
         })
@@ -224,7 +254,7 @@ async fn create_response(
     }
 
     let _permit = permit;
-    let response = match route.upstream.complete(ir_request).await {
+    let response = match route.upstream.complete_traced(ir_request, &mut trace).await {
         Ok(response) => response,
         Err(error) => {
             state.metrics().record_upstream_error();
@@ -265,7 +295,18 @@ async fn create_response(
     }
     crate::ui::record_response(state.ui(), &activity_id, &resource);
 
-    Ok(Json::<ResponseResource>(resource).into_response())
+    let response_body = state
+        .logs_response_body()
+        .then(|| serde_json::to_value(&resource).ok())
+        .flatten();
+    let mut response = Json::<ResponseResource>(resource).into_response();
+    if state.request_log().is_some() {
+        let mut capture = RequestLogCapture::from_trace(&trace);
+        capture.request = raw_request;
+        capture.response = response_body;
+        response.extensions_mut().insert(capture);
+    }
+    Ok(response)
 }
 
 fn is_json_content_type(headers: &HeaderMap) -> bool {
@@ -354,6 +395,13 @@ async fn with_request_context(
             );
         }
         state.ui().finish(&id, status.as_u16(), elapsed);
+        if let Some(capture) = response
+            .extensions_mut()
+            .remove::<crate::request_log::RequestLogCapture>()
+            && let Some(activity) = state.ui().activity(&id)
+        {
+            crate::request_log::persist(&state, activity, capture);
+        }
     }
 
     tracing::info!(

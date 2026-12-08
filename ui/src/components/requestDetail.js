@@ -13,14 +13,17 @@ import {
 } from '../format.js';
 import { currentRoute } from '../router.js';
 import { openDrawer } from './drawer.js';
+import { openInspector } from './inspect.js';
 import { toast } from './toast.js';
 
 export async function openRequest(activity) {
   const route = currentRoute();
   let request = activity;
+  let log = null;
   try {
     const payload = await api(`/ui/api/requests/${encodeURIComponent(activity.id)}`);
     if (payload?.request) request = payload.request;
+    if (payload?.log) log = payload.log;
   } catch {
     // The ring may have dropped the entry; show the copy the list already has.
   }
@@ -29,10 +32,19 @@ export async function openRequest(activity) {
   // on the page the operator navigated to.
   if (currentRoute() !== route) return;
 
+  const inspectable =
+    log &&
+    (log.request_body != null ||
+      log.response_body != null ||
+      log.upstream_request_before != null);
+  const inspectAction = inspectable
+    ? `<button class="btn" type="button" data-inspect>${icon('exchange')} Inspect</button>`
+    : '';
+
   openDrawer({
     title: 'Call detail',
     subtitle: request.id,
-    actions: `<button class="btn" type="button" data-copy>${icon('copy')} Copy id</button>`,
+    actions: `${inspectAction}<button class="btn" type="button" data-copy>${icon('copy')} Copy id</button>`,
     body: detailMarkup(request),
     onMount: (root) => {
       root.querySelector('[data-copy]')?.addEventListener('click', async () => {
@@ -42,6 +54,9 @@ export async function openRequest(activity) {
         } catch {
           toast('Could not copy');
         }
+      });
+      root.querySelector('[data-inspect]')?.addEventListener('click', () => {
+        openInspector(request, log);
       });
     },
   });

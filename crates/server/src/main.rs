@@ -32,6 +32,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     init_tracing(&config);
 
     let state = AppState::from_config(&config)?;
+    state.start_request_log_cleanup(config.request_log.cleanup_interval);
     state.catalog().initialize().await;
     let listener = tokio::net::TcpListener::bind(&config.server.bind).await?;
     tracing::info!(bind = %config.server.bind, "respondi listening");

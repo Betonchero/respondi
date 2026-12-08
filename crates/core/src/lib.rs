@@ -10,6 +10,7 @@ pub mod assemble;
 pub mod catalog;
 pub mod convert;
 pub mod error;
+pub mod exchange;
 pub mod headers;
 pub mod ids;
 pub mod reasoning;
@@ -23,6 +24,7 @@ pub use catalog::{
     normalize_upstream, usage_cost_usd,
 };
 pub use error::{ConvertError, UpstreamError};
+pub use exchange::{ExchangeTrace, TraceTransform};
 pub use headers::{HeaderError, HeaderInfo, HeaderSet};
 pub use reasoning::ReasoningFormat;
 pub use transforms::{
@@ -32,4 +34,4 @@ pub use transforms::{
 pub use upstream::{EventStream, Upstream};
 
 /// The core format revision, bumped when the trait surface changes.
-pub const CORE_VERSION: u32 = 2;
+pub const CORE_VERSION: u32 = 3;

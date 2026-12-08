@@ -156,6 +156,7 @@ The repository ships ready-to-use scripts in
 | `enable-thinking.jq` | Convert `reasoning_effort` into `chat_template_kwargs.enable_thinking` (vLLM/NIM style). |
 | `strip-reasoning-content.jq` | Drop replayed `reasoning_content` for servers that reject the field (TensorRT-LLM). |
 | `system-to-user.jq` | Rewrite the `system` role to `user` for providers that reject system messages. |
+| `gemini-system-input-to-user.jq` | Rewrite Gemini `system_input` steps to `user_input` for models that predate mid-conversation instructions. |
 
 Example configuration:
 

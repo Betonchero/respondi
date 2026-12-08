@@ -59,8 +59,6 @@ pub fn encode_with(
 ) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
-    let prefix_len = leading_instruction_len(request);
-
     let mut body = Map::new();
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     body.insert(
@@ -69,11 +67,13 @@ pub fn encode_with(
     );
     body.insert("stream".to_owned(), Value::Bool(request.stream));
 
-    if let Some(system) = system_prompt(request, prefix_len)? {
-        body.insert("system".to_owned(), Value::String(system));
+    if let Some(instructions) = &request.instructions
+        && !instructions.trim().is_empty()
+    {
+        body.insert("system".to_owned(), Value::String(instructions.clone()));
     }
 
-    let messages = encode_messages(request, prefix_len, options.reasoning_format)?;
+    let messages = encode_messages(request, options.reasoning_format)?;
     if messages.is_empty() {
         return Err(UpstreamError::invalid(
             Some("input"),
@@ -177,41 +177,6 @@ fn reject_unsupported(request: &Request) -> Result<(), UpstreamError> {
     Ok(())
 }
 
-fn leading_instruction_len(request: &Request) -> usize {
-    request
-        .input
-        .iter()
-        .take_while(|item| {
-            matches!(
-                item,
-                Item::Message(message)
-                    if matches!(message.role, Role::System | Role::Developer)
-            )
-        })
-        .count()
-}
-
-fn system_prompt(request: &Request, prefix_len: usize) -> Result<Option<String>, UpstreamError> {
-    let mut parts = Vec::new();
-    if let Some(instructions) = &request.instructions
-        && !instructions.trim().is_empty()
-    {
-        parts.push(instructions.clone());
-    }
-    for item in request.input.iter().take(prefix_len) {
-        if let Item::Message(message) = item {
-            parts.push(text_parts(&message.parts)?);
-        }
-    }
-
-    let joined = parts
-        .into_iter()
-        .filter(|part| !part.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Ok((!joined.is_empty()).then_some(joined))
-}
-
 struct OutgoingMessage {
     role: &'static str,
     blocks: Vec<Value>,
@@ -233,24 +198,16 @@ impl OutgoingMessage {
     }
 }
 
-fn encode_messages(
-    request: &Request,
-    prefix_len: usize,
-    reasoning_format: &str,
-) -> Result<Vec<Value>, UpstreamError> {
+fn encode_messages(request: &Request, reasoning_format: &str) -> Result<Vec<Value>, UpstreamError> {
     let mut messages: Vec<OutgoingMessage> = Vec::new();
 
-    for (index, item) in request.input.iter().enumerate() {
+    for item in &request.input {
         match item {
             Item::Message(message) => match message.role {
                 Role::System | Role::Developer => {
-                    // Leading instructions are hoisted into the request-level
-                    // system prompt. Later ones stay positional so that adding
-                    // an instruction mid-conversation does not mutate the
-                    // cached prompt prefix.
-                    if index < prefix_len {
-                        continue;
-                    }
+                    // The Messages API accepts inline system turns, so these
+                    // stay positional; only `instructions` becomes the
+                    // request-level `system` field.
                     let text = text_parts(&message.parts)?;
                     if text.trim().is_empty() {
                         continue;

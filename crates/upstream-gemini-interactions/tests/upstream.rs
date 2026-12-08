@@ -104,8 +104,14 @@ fn encodes_a_full_interaction_request() {
     assert_eq!(encoded["store"], false);
     assert_eq!(encoded["system_instruction"], "be brief");
     assert_eq!(encoded["tools"][0]["type"], "function");
-    assert_eq!(encoded["generation_config"]["temperature"], 0.5);
-    assert_eq!(encoded["generation_config"]["top_p"], 0.9);
+    assert!(
+        encoded["generation_config"].get("temperature").is_none(),
+        "temperature is not part of the Interactions generation_config"
+    );
+    assert!(
+        encoded["generation_config"].get("top_p").is_none(),
+        "top_p is not part of the Interactions generation_config"
+    );
     assert_eq!(encoded["generation_config"]["max_output_tokens"], 128);
     assert_eq!(encoded["generation_config"]["thinking_level"], "medium");
     assert_eq!(encoded["generation_config"]["thinking_summaries"], "auto");
@@ -113,10 +119,7 @@ fn encodes_a_full_interaction_request() {
         encoded["generation_config"]["tool_choice"]["allowed_tools"]["tools"][0],
         "lookup"
     );
-    assert_eq!(
-        encoded["generation_config"]["response_format"]["mime_type"],
-        "application/json"
-    );
+    assert_eq!(encoded["response_format"]["mime_type"], "application/json");
 
     let steps = encoded["input"].as_array().expect("steps");
     assert_eq!(steps[0]["type"], "user_input");
@@ -328,7 +331,7 @@ fn message(role: Role, text: &str) -> Item {
 }
 
 #[test]
-fn hoists_leading_instructions_into_the_system_prompt() {
+fn keeps_leading_instructions_positional_as_system_input() {
     let request = Request {
         input: vec![
             message(Role::System, "system rules"),
@@ -340,14 +343,15 @@ fn hoists_leading_instructions_into_the_system_prompt() {
 
     let encoded = request::encode(&request, "gemini-test").expect("encode");
 
-    assert_eq!(
-        encoded["system_instruction"],
-        "be brief\n\nsystem rules\n\ndeveloper rules"
-    );
+    assert_eq!(encoded["system_instruction"], "be brief");
     let steps = encoded["input"].as_array().expect("steps");
-    assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0]["type"], "user_input");
-    assert_eq!(steps[0]["content"][0]["text"], "hello");
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0]["type"], "system_input");
+    assert_eq!(steps[0]["content"][0]["text"], "system rules");
+    assert_eq!(steps[1]["type"], "system_input");
+    assert_eq!(steps[1]["content"][0]["text"], "developer rules");
+    assert_eq!(steps[2]["type"], "user_input");
+    assert_eq!(steps[2]["content"][0]["text"], "hello");
 }
 
 #[test]
@@ -370,7 +374,7 @@ fn keeps_mid_conversation_instructions_positional() {
     let kinds: Vec<_> = steps.iter().map(|step| &step["type"]).collect();
     assert_eq!(
         kinds,
-        vec!["user_input", "model_output", "user_input", "user_input"]
+        vec!["user_input", "model_output", "system_input", "user_input"]
     );
     assert_eq!(steps[2]["content"][0]["text"], "answer in French");
     assert_eq!(steps[3]["content"][0]["text"], "how are you?");
@@ -400,7 +404,7 @@ fn mid_conversation_instructions_leave_the_system_prompt_unchanged() {
     let prefix = request::encode(&prefix, "gemini-test").expect("encode");
     let extended = request::encode(&extended, "gemini-test").expect("encode");
 
-    assert_eq!(prefix["system_instruction"], "be brief\n\nsystem rules");
+    assert_eq!(prefix["system_instruction"], "be brief");
     assert_eq!(extended["system_instruction"], prefix["system_instruction"]);
 }
 

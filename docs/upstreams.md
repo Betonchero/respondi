@@ -51,8 +51,8 @@ upstream; the request still succeeds.
 
 | Parameter | `openai-chat` | `openai-responses` | `anthropic-messages` | `gemini-interactions` |
 |---|---|---|---|---|
-| `temperature` | forwarded | forwarded | forwarded before `2026-10-21` | `generation_config.temperature` |
-| `top_p` | forwarded | forwarded | forwarded before `2026-10-21` | `generation_config.top_p` |
+| `temperature` | forwarded | forwarded | forwarded before `2026-10-21` | ignored (not in the Interactions schema) |
+| `top_p` | forwarded | forwarded | forwarded before `2026-10-21` | ignored (not in the Interactions schema) |
 | `presence_penalty` | forwarded | forwarded | ignored | ignored |
 | `frequency_penalty` | forwarded | forwarded | ignored | ignored |
 | `max_output_tokens` | `max_completion_tokens` | forwarded | `max_tokens` | `generation_config.max_output_tokens` |
@@ -189,8 +189,8 @@ endpoint at `https://openrouter.ai/api/v1`.
 
 | OpenResponses | Anthropic Messages |
 |---|---|
-| `instructions` + leading system/developer | top-level `system` |
-| later system/developer message | positional `role: "system"` message |
+| `instructions` | top-level `system` |
+| system/developer message | positional `role: "system"` message |
 | user message | `role: "user"` with text/image/document blocks |
 | assistant message | `role: "assistant"` with text blocks |
 | reasoning item | `thinking` block (`thinking`, `signature`) |
@@ -246,8 +246,8 @@ The adapter sends the key as `x-goog-api-key`.
 
 | OpenResponses | Gemini Interactions |
 |---|---|
-| `instructions` + leading system/developer | request-level `system_instruction` |
-| later system/developer message | positional `user_input` step |
+| `instructions` | request-level `system_instruction` |
+| system/developer message | positional `system_input` step |
 | user message | `user_input` step |
 | assistant message | `model_output` step |
 | reasoning item | `thought` step with `signature` |
@@ -256,18 +256,21 @@ The adapter sends the key as `x-goog-api-key`.
 | function `tools` / `tool_choice` | `tools` / `generation_config.tool_choice` |
 | `allowed_tools` | encoded as an allowed tool choice |
 | `max_output_tokens` | `generation_config.max_output_tokens` |
-| `temperature`, `top_p` | `generation_config.temperature`, `generation_config.top_p` |
+| `temperature`, `top_p` | dropped (not in the Interactions schema) |
 | `reasoning.effort` | `generation_config.thinking_level` |
-| `text.format` | `generation_config.response_format` |
+| `text.format` | top-level `response_format` |
 | `prompt_cache_key` | dropped |
 | `stream` | Interactions SSE |
 
 `reasoning.effort` also requests thinking summaries with
-`thinking_summaries = "auto"`. Leading system/developer messages and
-`instructions` are hoisted into the request-level `system_instruction`; later
-system/developer messages stay positional. This keeps `system_instruction`
-unchanged when an instruction is added mid-conversation, so the cached prefix
-survives.
+`thinking_summaries = "auto"`. `instructions` maps directly to the request-level
+`system_instruction`; system/developer items stay positional as `system_input`
+steps, which carry the same authority as the top-level instruction. Because
+`system_input` is a Gemini 4 capability, a jq request transform can rewrite
+those steps to `user_input` for deprecated models
+(`examples/transforms/gemini-system-input-to-user.jq`). `temperature` and `top_p`
+are not part of the Interactions `generation_config` schema, so the adapter drops
+them instead of sending values Google ignores or will later reject.
 
 Gemini accepts images, documents (`input_file`), and video. The adapter rejects
 `background`, item references, and compaction input. Thought signatures are

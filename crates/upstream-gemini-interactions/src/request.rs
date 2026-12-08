@@ -19,19 +19,22 @@ pub fn encode_with(
 ) -> Result<Value, UpstreamError> {
     reject_unsupported(request)?;
 
-    let prefix_len = leading_instruction_len(request);
-
     let mut body = Map::new();
     body.insert("model".to_owned(), Value::String(model.to_owned()));
     body.insert(
         "input".to_owned(),
-        Value::Array(encode_input(request, prefix_len, reasoning_format)?),
+        Value::Array(encode_input(request, reasoning_format)?),
     );
     body.insert("stream".to_owned(), Value::Bool(request.stream));
     body.insert("store".to_owned(), Value::Bool(false));
 
-    if let Some(system) = system_instruction(request, prefix_len)? {
-        body.insert("system_instruction".to_owned(), Value::String(system));
+    if let Some(instructions) = &request.instructions
+        && !instructions.trim().is_empty()
+    {
+        body.insert(
+            "system_instruction".to_owned(),
+            Value::String(instructions.clone()),
+        );
     }
 
     if !request.tools.is_empty() {
@@ -42,12 +45,6 @@ pub fn encode_with(
     }
 
     let mut generation_config = Map::new();
-    if let Some(temperature) = request.temperature {
-        generation_config.insert("temperature".to_owned(), json!(temperature));
-    }
-    if let Some(top_p) = request.top_p {
-        generation_config.insert("top_p".to_owned(), json!(top_p));
-    }
     if let Some(tokens) = request.max_output_tokens {
         generation_config.insert("max_output_tokens".to_owned(), json!(tokens));
     }
@@ -64,16 +61,19 @@ pub fn encode_with(
     if let Some(choice) = &request.tool_choice {
         generation_config.insert("tool_choice".to_owned(), encode_tool_choice(choice));
     }
-    if let Some(format) = &request.text_format
-        && let Some(value) = encode_response_format(format)
-    {
-        generation_config.insert("response_format".to_owned(), value);
-    }
     if !generation_config.is_empty() {
         body.insert(
             "generation_config".to_owned(),
             Value::Object(generation_config),
         );
+    }
+
+    // `response_format` is a top-level Interaction field, not a
+    // `generation_config` member.
+    if let Some(format) = &request.text_format
+        && let Some(value) = encode_response_format(format)
+    {
+        body.insert("response_format".to_owned(), value);
     }
 
     Ok(Value::Object(body))
@@ -93,71 +93,25 @@ fn reject_unsupported(request: &Request) -> Result<(), UpstreamError> {
     Ok(())
 }
 
-fn leading_instruction_len(request: &Request) -> usize {
-    request
-        .input
-        .iter()
-        .take_while(|item| {
-            matches!(
-                item,
-                Item::Message(message)
-                    if matches!(message.role, Role::System | Role::Developer)
-            )
-        })
-        .count()
-}
-
-fn system_instruction(
-    request: &Request,
-    prefix_len: usize,
-) -> Result<Option<String>, UpstreamError> {
-    let mut parts = Vec::new();
-    if let Some(instructions) = &request.instructions
-        && !instructions.trim().is_empty()
-    {
-        parts.push(instructions.clone());
-    }
-    for item in request.input.iter().take(prefix_len) {
-        if let Item::Message(message) = item {
-            parts.push(text_content(&message.parts)?);
-        }
-    }
-
-    let joined = parts
-        .into_iter()
-        .filter(|part| !part.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Ok((!joined.is_empty()).then_some(joined))
-}
-
-fn encode_input(
-    request: &Request,
-    prefix_len: usize,
-    reasoning_format: &str,
-) -> Result<Vec<Value>, UpstreamError> {
+fn encode_input(request: &Request, reasoning_format: &str) -> Result<Vec<Value>, UpstreamError> {
     let mut steps = Vec::new();
     let mut call_names = BTreeMap::new();
     let mut thought_available = false;
 
-    for (index, item) in request.input.iter().enumerate() {
+    for item in &request.input {
         match item {
             Item::Message(message) => match message.role {
                 Role::System | Role::Developer => {
-                    // Leading instructions are hoisted into the request-level
-                    // system prompt. Later ones stay in place so that adding an
-                    // instruction mid-conversation does not mutate the cached
-                    // prompt prefix.
-                    if index < prefix_len {
-                        continue;
-                    }
-                    let content = content_parts(&message.parts, true)?;
+                    // `system_input` is the step with the same authority as the
+                    // top-level system instruction, so keep it positional
+                    // instead of hoisting it into `system_instruction`.
+                    let content = system_content(&message.parts)?;
                     if content.is_empty() {
                         continue;
                     }
                     thought_available = false;
                     steps.push(json!({
-                        "type": "user_input",
+                        "type": "system_input",
                         "content": content,
                     }));
                 }
@@ -325,14 +279,14 @@ fn tool_result_parts(parts: &[Part]) -> Result<Vec<Value>, UpstreamError> {
     Ok(encoded)
 }
 
-fn text_content(parts: &[Part]) -> Result<String, UpstreamError> {
-    let mut text = String::new();
+fn system_content(parts: &[Part]) -> Result<Vec<Value>, UpstreamError> {
+    let mut content = Vec::new();
     for part in parts {
         match part {
-            Part::Text(value) | Part::ReasoningText(value) | Part::SummaryText(value) => {
-                text.push_str(value);
+            Part::Text(text) | Part::ReasoningText(text) | Part::SummaryText(text) => {
+                content.push(text_content_value(text));
             }
-            Part::Refusal(value) => text.push_str(value),
+            Part::Refusal(refusal) => content.push(text_content_value(refusal)),
             Part::Image { .. } | Part::Video { .. } | Part::File { .. } => {
                 return Err(UpstreamError::unsupported(
                     "system instructions support text only",
@@ -340,7 +294,7 @@ fn text_content(parts: &[Part]) -> Result<String, UpstreamError> {
             }
         }
     }
-    Ok(text)
+    Ok(content)
 }
 
 fn text_content_value(text: &str) -> Value {

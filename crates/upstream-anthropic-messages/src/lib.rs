@@ -6,9 +6,9 @@
 //! and SSE streams into neutral responses and events, and maps Anthropic
 //! errors into OpenResponses errors.
 //!
-//! The adapter targets the latest Messages surface: leading instructions are
-//! sent in the top-level `system` field, while later system/developer messages
-//! stay positional as `role: "system"` turns.
+//! The adapter targets the latest Messages surface: `instructions` is sent in
+//! the top-level `system` field, while every system/developer message stays
+//! positional as a `role: "system"` turn.
 
 pub mod client;
 pub mod config;

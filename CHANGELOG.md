@@ -8,10 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Gemini Interactions maps `instructions` directly to `system_instruction` and
+  keeps system/developer items positional as `system_input` steps instead of
+  hoisting leading messages; Anthropic Messages keeps every system/developer
+  message positional as well. A new
+  `examples/transforms/gemini-system-input-to-user.jq` rewrites `system_input`
+  for models that predate mid-conversation instructions.
+- Gemini Interactions drops `temperature` and `top_p`, which the Interactions
+  `generation_config` schema does not define.
 - The release workflow builds `linux/amd64` and `linux/arm64` on native GitHub
   runners and merges the per-architecture digests, removing the QEMU arm64
   emulation.
 - The README and deployment docs link to the published multi-arch GHCR image.
+
+### Fixed
+
+- Gemini Interactions sends `response_format` at the top level instead of
+  nesting it under `generation_config`, where the API ignored it.
 
 ## [0.3.1] - 2026-12-06
 

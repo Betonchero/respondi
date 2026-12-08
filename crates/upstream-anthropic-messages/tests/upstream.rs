@@ -88,7 +88,7 @@ fn encodes_a_full_messages_request() {
     assert_eq!(encoded["model"], "anthropic-test");
     assert_eq!(encoded["max_tokens"], 256);
     assert_eq!(encoded["stream"], false);
-    assert_eq!(encoded["system"], "be brief\n\nsystem rules");
+    assert_eq!(encoded["system"], "be brief");
     assert_eq!(encoded["temperature"], 0.5);
     assert_eq!(encoded["top_p"], 0.9);
     assert_eq!(encoded["thinking"]["type"], "adaptive");
@@ -104,15 +104,17 @@ fn encodes_a_full_messages_request() {
     assert!(encoded.get("prompt_cache_key").is_none());
 
     let messages = encoded["messages"].as_array().expect("messages");
-    assert_eq!(messages.len(), 4);
-    assert_eq!(messages[0]["role"], "user");
-    assert_eq!(messages[0]["content"][0]["text"], "hello");
-    assert_eq!(messages[1]["role"], "assistant");
-    assert_eq!(messages[1]["content"][0]["text"], "hi");
-    assert_eq!(messages[2]["role"], "system");
-    assert_eq!(messages[2]["content"], "answer in French");
-    assert_eq!(messages[3]["role"], "user");
-    assert_eq!(messages[3]["content"][0]["text"], "how are you?");
+    assert_eq!(messages.len(), 5);
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[0]["content"], "system rules");
+    assert_eq!(messages[1]["role"], "user");
+    assert_eq!(messages[1]["content"][0]["text"], "hello");
+    assert_eq!(messages[2]["role"], "assistant");
+    assert_eq!(messages[2]["content"][0]["text"], "hi");
+    assert_eq!(messages[3]["role"], "system");
+    assert_eq!(messages[3]["content"], "answer in French");
+    assert_eq!(messages[4]["role"], "user");
+    assert_eq!(messages[4]["content"][0]["text"], "how are you?");
 }
 
 #[test]
@@ -288,7 +290,7 @@ fn mid_conversation_instructions_leave_the_system_prompt_unchanged() {
     let prefix = request::encode(&prefix, "anthropic-test").expect("encode");
     let extended = request::encode(&extended, "anthropic-test").expect("encode");
 
-    assert_eq!(prefix["system"], "be brief\n\nsystem rules");
+    assert_eq!(prefix["system"], "be brief");
     assert_eq!(extended["system"], prefix["system"]);
 }
 

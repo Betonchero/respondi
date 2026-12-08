@@ -59,10 +59,12 @@ Field constraints are validated before an upstream call. For example,
 `max_output_tokens` is at least 16, and `top_logprobs` is in `0..=20`.
 
 Not every adapter can represent every feature. An adapter that cannot represent
-a part or field fails the request with `400 invalid_request` before calling the
-provider, rather than silently dropping it. Common examples are `background`,
-`allowed_tools`, item references, compaction input, and media the adapter does
-not support. See [upstreams](upstreams.md) and [media](media.md).
+a content part or a structural feature (such as `background`, `allowed_tools`,
+item references, or compaction input) fails the request with
+`400 invalid_request` before calling the provider. Optional sampling, metadata,
+and inclusion fields that the target has no equivalent for are ignored instead;
+the parameter table in [upstreams](upstreams.md#request-parameters) lists what
+each adapter forwards. Media limits are in [media](media.md).
 
 ## JSON response
 

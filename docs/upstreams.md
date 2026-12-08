@@ -43,8 +43,29 @@ an adapter talks to a provider.
 | Encrypted reasoning replay | no | per `reasoning-format` | own signature | own signature |
 | `prompt_cache_key` | forwarded | forwarded | dropped | dropped |
 
-Unsupported features fail before the upstream call with `400 invalid_request`.
-Adapter-specific media rules are in [media](media.md). Reasoning replay is in
+### Request parameters
+
+How each adapter forwards the neutral request fields that are not already in
+the capability matrix. "Ignored" means the field is accepted but not sent
+upstream; the request still succeeds.
+
+| Parameter | `openai-chat` | `openai-responses` | `anthropic-messages` | `gemini-interactions` |
+|---|---|---|---|---|
+| `temperature` | forwarded | forwarded | forwarded before `2026-10-21` | `generation_config.temperature` |
+| `top_p` | forwarded | forwarded | forwarded before `2026-10-21` | `generation_config.top_p` |
+| `presence_penalty` | forwarded | forwarded | ignored | ignored |
+| `frequency_penalty` | forwarded | forwarded | ignored | ignored |
+| `max_output_tokens` | `max_completion_tokens` | forwarded | `max_tokens` | `generation_config.max_output_tokens` |
+| `max_tool_calls` | ignored | forwarded | ignored | ignored |
+| `top_logprobs` | ignored | `0` accepted (not forwarded); non-zero is `400` | ignored | ignored |
+| `parallel_tool_calls` | forwarded | forwarded | `disable_parallel_tool_use` | ignored |
+| `metadata` | ignored | forwarded | `metadata.user_id` only | ignored |
+| `safety_identifier` | ignored | forwarded | `metadata.user_id` | ignored |
+| `include` | ignored | `reasoning.encrypted_content` only | ignored | ignored |
+
+Unsupported features fail before the upstream call with `400 invalid_request`;
+parameters marked ignored are accepted and not forwarded. Adapter-specific media
+rules are in [media](media.md). Reasoning replay is in
 [reasoning](reasoning.md).
 
 ## OpenAI Chat Completions (`kind = "openai-chat"`)
@@ -75,7 +96,7 @@ retry_backoff_ms = 250
 | function `tools` / `tool_choice` | same |
 | `allowed_tools` | `400 invalid_request` |
 | `max_output_tokens` | `max_completion_tokens` |
-| `temperature`, `top_p`, penalties, `parallel_tool_calls` | same |
+| `temperature`, `top_p`, `presence_penalty`, `frequency_penalty`, `parallel_tool_calls` | same |
 | `text.format` | `response_format` |
 | `reasoning.effort` | `reasoning_effort` |
 | reasoning `content` | `assistant.reasoning_content` |
@@ -121,7 +142,8 @@ The same configuration works with OpenRouter's Responses endpoint at
 | assistant `function_call` item | `function_call` item |
 | `function_call_output` | `function_call_output` item |
 | function `tools` / `tool_choice` | same |
-| `max_output_tokens`, `temperature`, `top_p`, penalties | same |
+| `max_output_tokens`, `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` | same |
+| `max_tool_calls`, `parallel_tool_calls` | same |
 | `text.format` | `text.format` |
 | `reasoning.effort` | `reasoning.effort` |
 | `metadata`, `safety_identifier`, `prompt_cache_key` | same |
@@ -178,6 +200,8 @@ endpoint at `https://openrouter.ai/api/v1`.
 | function `tools` / `tool_choice` | `tools` / `tool_choice` |
 | `parallel_tool_calls` | `disable_parallel_tool_use` |
 | `max_output_tokens` | `max_tokens` (default when omitted) |
+| `temperature`, `top_p` | same (dropped from `2026-10-21` on) |
+| `safety_identifier`, `metadata.user_id` | `metadata.user_id` |
 | `reasoning.effort` | adaptive `thinking` + `output_config.effort` |
 | `text.format` | `output_config.format` |
 | `prompt_cache_key` | dropped |
@@ -232,6 +256,7 @@ The adapter sends the key as `x-goog-api-key`.
 | function `tools` / `tool_choice` | `tools` / `generation_config.tool_choice` |
 | `allowed_tools` | encoded as an allowed tool choice |
 | `max_output_tokens` | `generation_config.max_output_tokens` |
+| `temperature`, `top_p` | `generation_config.temperature`, `generation_config.top_p` |
 | `reasoning.effort` | `generation_config.thinking_level` |
 | `text.format` | `generation_config.response_format` |
 | `prompt_cache_key` | dropped |

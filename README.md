@@ -51,7 +51,7 @@ Multi-arch images are published to GitHub Container Registry on `v*` tags:
 
 ```sh
 docker pull ghcr.io/betonchero/respondi:latest
-docker pull ghcr.io/betonchero/respondi:v0.3.1
+docker pull ghcr.io/betonchero/respondi:v0.4.0
 ```
 
 Docker selects `linux/amd64` or `linux/arm64` from the manifest.

@@ -31,7 +31,7 @@ docker buildx build \
 On a `v*` tag, the release workflow publishes a multi-arch manifest to GHCR:
 
 ```sh
-docker pull ghcr.io/betonchero/respondi:v0.3.1
+docker pull ghcr.io/betonchero/respondi:v0.4.0
 docker pull ghcr.io/betonchero/respondi:latest
 ```
 

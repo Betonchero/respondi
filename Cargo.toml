@@ -27,7 +27,6 @@ axum = { version = "0.8", features = ["ws"] }
 bytes = "1"
 futures-util = "0.3"
 glob = "0.3"
-http-body-util = "0.1"
 humantime = "2"
 humantime-serde = "1"
 jaq-core = "3.1"
@@ -41,7 +40,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tower = "0.5"
-tower-http = { version = "0.6", features = ["limit", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4"] }

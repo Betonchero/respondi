@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   for models that predate mid-conversation instructions.
 - Gemini Interactions drops `temperature` and `top_p`, which the Interactions
   `generation_config` schema does not define.
+- Gemini Interactions forwards label-compatible `metadata` entries as top-level
+  `labels` and omits entries that violate the label grammar.
 - The release workflow builds `linux/amd64` and `linux/arm64` on native GitHub
   runners and merges the per-architecture digests, removing the QEMU arm64
   emulation.
@@ -24,7 +26,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Gemini Interactions sends `response_format` at the top level instead of
-  nesting it under `generation_config`, where the API ignored it.
+  nesting it under `generation_config`, where it is not a valid field.
 
 ## [0.3.1] - 2026-12-06
 

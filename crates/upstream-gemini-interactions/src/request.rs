@@ -37,6 +37,20 @@ pub fn encode_with(
         );
     }
 
+    if !request.metadata.is_empty() {
+        // Interactions `labels` accept a narrower grammar than OpenResponses
+        // `metadata`, so only the entries the API would accept are forwarded.
+        let labels: Map<String, Value> = request
+            .metadata
+            .iter()
+            .filter(|(key, value)| label_key(key) && label_value(value))
+            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+            .collect();
+        if !labels.is_empty() {
+            body.insert("labels".to_owned(), Value::Object(labels));
+        }
+    }
+
     if !request.tools.is_empty() {
         body.insert(
             "tools".to_owned(),
@@ -439,4 +453,20 @@ fn thinking_level(effort: respondi_ir::ReasoningEffort) -> &'static str {
         respondi_ir::ReasoningEffort::Medium => "medium",
         respondi_ir::ReasoningEffort::High | respondi_ir::ReasoningEffort::XHigh => "high",
     }
+}
+
+fn label_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    key.chars().count() <= 63 && first.is_alphabetic() && label_char(first) && chars.all(label_char)
+}
+
+fn label_value(value: &str) -> bool {
+    value.chars().count() <= 63 && value.chars().all(label_char)
+}
+
+fn label_char(value: char) -> bool {
+    !value.is_uppercase() && (value.is_alphanumeric() || value == '_' || value == '-')
 }

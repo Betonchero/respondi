@@ -59,7 +59,7 @@ upstream; the request still succeeds.
 | `max_tool_calls` | ignored | forwarded | ignored | ignored |
 | `top_logprobs` | ignored | `0` accepted (not forwarded); non-zero is `400` | ignored | ignored |
 | `parallel_tool_calls` | forwarded | forwarded | `disable_parallel_tool_use` | ignored |
-| `metadata` | ignored | forwarded | `metadata.user_id` only | ignored |
+| `metadata` | ignored | forwarded | `metadata.user_id` only | label-compatible entries as `labels` |
 | `safety_identifier` | ignored | forwarded | `metadata.user_id` | ignored |
 | `include` | ignored | `reasoning.encrypted_content` only | ignored | ignored |
 
@@ -259,6 +259,7 @@ The adapter sends the key as `x-goog-api-key`.
 | `temperature`, `top_p` | dropped (not in the Interactions schema) |
 | `reasoning.effort` | `generation_config.thinking_level` |
 | `text.format` | top-level `response_format` |
+| `metadata` | label-compatible entries become top-level `labels` |
 | `prompt_cache_key` | dropped |
 | `stream` | Interactions SSE |
 
@@ -271,6 +272,13 @@ those steps to `user_input` for deprecated models
 (`examples/transforms/gemini-system-input-to-user.jq`). `temperature` and `top_p`
 are not part of the Interactions `generation_config` schema, so the adapter drops
 them instead of sending values Google ignores or will later reject.
+
+Gemini `labels` are narrower than OpenResponses `metadata`: keys must start
+with a letter, keys and values are limited to 63 characters, and the allowed
+characters are lowercase letters, digits, underscores, and dashes. The adapter
+forwards only entries that satisfy that grammar and omits the rest, because
+`metadata` is informational, so an entry that does not fit is omitted rather
+than failing the request.
 
 Gemini accepts images, documents (`input_file`), and video. The adapter rejects
 `background`, item references, and compaction input. Thought signatures are

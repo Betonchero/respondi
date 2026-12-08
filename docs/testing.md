@@ -88,9 +88,12 @@ make compliance-ws \
 | `streaming-response` | pass | pass | pass |
 
 The OpenAI-compatible column was verified with NVIDIA NIM
-(`nvidia/nemotron-3.5-super-vl-120b-a12b`); the Gemini column with
-`gemini-3.5-flash-lite`; the Anthropic column through OpenRouter's Messages
-endpoint with `nvidia/nemotron-3.5-super-vl:free`.
+(`nvidia/nemotron-3.5-super-vl-120b-a12b`); the Anthropic column through
+OpenRouter's Messages endpoint with `nvidia/nemotron-3.5-super-vl:free`. The
+Gemini column was verified with `gemini-3.5-flash-lite`, but `system-prompt`
+now requires a Gemini 4 model: a leading system message is encoded as a
+`system_input` step. On older models, apply
+`examples/transforms/gemini-system-input-to-user.jq`.
 
 ## WebSocket compliance matrix
 

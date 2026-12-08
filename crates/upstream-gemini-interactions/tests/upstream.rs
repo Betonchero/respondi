@@ -148,6 +148,41 @@ fn does_not_forward_prompt_cache_key() {
 }
 
 #[test]
+fn forwards_only_label_compatible_metadata_as_labels() {
+    let request = Request {
+        metadata: [
+            ("env".to_owned(), "prod".to_owned()),
+            ("trace-id".to_owned(), "abc_123-xyz".to_owned()),
+            ("Bad Key".to_owned(), "x".to_owned()),
+            ("team".to_owned(), "Payments".to_owned()),
+            ("too_long".to_owned(), "a".repeat(64)),
+        ]
+        .into(),
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gemini-test").expect("encode");
+
+    assert_eq!(encoded["labels"]["env"], "prod");
+    assert_eq!(encoded["labels"]["trace-id"], "abc_123-xyz");
+    assert!(encoded["labels"].get("Bad Key").is_none());
+    assert!(encoded["labels"].get("team").is_none());
+    assert!(encoded["labels"].get("too_long").is_none());
+}
+
+#[test]
+fn omits_labels_when_no_metadata_is_compatible() {
+    let request = Request {
+        metadata: [("Bad Key".to_owned(), "x".to_owned())].into(),
+        ..base_request()
+    };
+
+    let encoded = request::encode(&request, "gemini-test").expect("encode");
+
+    assert!(encoded.get("labels").is_none());
+}
+
+#[test]
 fn omits_function_calls_without_a_thought_signature() {
     let request = Request {
         input: vec![

@@ -622,9 +622,13 @@ pub enum ConfigError {
 /// `RESPONDI_SCRIPTS_DIR` overrides every upstream's `scripts_dir`;
 /// `RESPONDI_CATALOG_CACHE_DIR` overrides `catalog.cache_dir`;
 /// `RESPONDI_STORE_BACKEND`, `RESPONDI_STORE_PATH`, `RESPONDI_STORE_RETENTION`,
-/// and `RESPONDI_STORE_MAX_BYTES` override the `[store]` block; `RUST_LOG`
-/// overrides `logging.level`. Secrets written as `env:NAME` are read from the
-/// environment.
+/// and `RESPONDI_STORE_MAX_BYTES` override the `[store]` block;
+/// `RESPONDI_REQUEST_LOG_ENABLED`, `RESPONDI_REQUEST_LOG_REQUEST_BODY`,
+/// `RESPONDI_REQUEST_LOG_RESPONSE_BODY`, `RESPONDI_REQUEST_LOG_PATH`,
+/// `RESPONDI_REQUEST_LOG_RETENTION`, `RESPONDI_REQUEST_LOG_CLEANUP_INTERVAL`,
+/// `RESPONDI_REQUEST_LOG_MAX_BYTES`, and `RESPONDI_REQUEST_LOG_MAX_BODY_BYTES`
+/// override the `[request_log]` block; `RUST_LOG` overrides `logging.level`.
+/// Secrets written as `env:NAME` are read from the environment.
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let mut config = match path {
         Some(path) => {
@@ -702,11 +706,61 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
                     message: error.to_string(),
                 })?;
     }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_ENABLED") {
+        config.request_log.enabled = parse_bool("request_log.enabled", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_REQUEST_BODY") {
+        config.request_log.request_body = parse_bool("request_log.request_body", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_RESPONSE_BODY") {
+        config.request_log.response_body = parse_bool("request_log.response_body", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_PATH") {
+        config.request_log.path = value;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_RETENTION") {
+        config.request_log.retention = parse_duration("request_log.retention", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_CLEANUP_INTERVAL") {
+        config.request_log.cleanup_interval =
+            parse_duration("request_log.cleanup_interval", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_MAX_BYTES") {
+        config.request_log.max_bytes = parse_u64("request_log.max_bytes", &value)?;
+    }
+    if let Some(value) = env_nonempty("RESPONDI_REQUEST_LOG_MAX_BODY_BYTES") {
+        config.request_log.max_body_bytes = parse_u64("request_log.max_body_bytes", &value)?;
+    }
 
     config.validate()?;
     config.resolve_secrets()?;
 
     Ok(config)
+}
+
+fn env_nonempty(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn parse_bool(field: &str, value: &str) -> Result<bool, ConfigError> {
+    value.parse::<bool>().map_err(|error| ConfigError::Invalid {
+        field: field.to_owned(),
+        message: error.to_string(),
+    })
+}
+
+fn parse_u64(field: &str, value: &str) -> Result<u64, ConfigError> {
+    value.parse::<u64>().map_err(|error| ConfigError::Invalid {
+        field: field.to_owned(),
+        message: error.to_string(),
+    })
+}
+
+fn parse_duration(field: &str, value: &str) -> Result<Duration, ConfigError> {
+    humantime::parse_duration(value).map_err(|error| ConfigError::Invalid {
+        field: field.to_owned(),
+        message: error.to_string(),
+    })
 }
 
 impl Config {
@@ -1016,6 +1070,31 @@ mod tests {
         assert!(matches!(
             config.request_log.validate(),
             Err(ConfigError::Invalid { field, .. }) if field == "request_log.cleanup_interval"
+        ));
+    }
+
+    #[test]
+    fn request_log_env_values_parse() {
+        assert!(parse_bool("request_log.enabled", "true").expect("bool"));
+        assert_eq!(
+            parse_u64("request_log.max_bytes", "4096").expect("u64"),
+            4096
+        );
+        assert_eq!(
+            parse_duration("request_log.retention", "2h 30m").expect("duration"),
+            Duration::from_secs(9000)
+        );
+        assert!(matches!(
+            parse_bool("request_log.enabled", "yes"),
+            Err(ConfigError::Invalid { field, .. }) if field == "request_log.enabled"
+        ));
+        assert!(matches!(
+            parse_u64("request_log.max_bytes", "lots"),
+            Err(ConfigError::Invalid { field, .. }) if field == "request_log.max_bytes"
+        ));
+        assert!(matches!(
+            parse_duration("request_log.retention", "soon"),
+            Err(ConfigError::Invalid { field, .. }) if field == "request_log.retention"
         ));
     }
 

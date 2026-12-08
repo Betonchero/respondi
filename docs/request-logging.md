@@ -34,6 +34,22 @@ The log opens at startup, prunes expired records, and then a background task
 prunes on `cleanup_interval`. Writes happen asynchronously, so a slow disk never
 adds latency to a provider call.
 
+Every key also has an environment override:
+
+| Variable | Overrides |
+|---|---|
+| `RESPONDI_REQUEST_LOG_ENABLED` | `enabled` |
+| `RESPONDI_REQUEST_LOG_REQUEST_BODY` | `request_body` |
+| `RESPONDI_REQUEST_LOG_RESPONSE_BODY` | `response_body` |
+| `RESPONDI_REQUEST_LOG_PATH` | `path` |
+| `RESPONDI_REQUEST_LOG_RETENTION` | `retention` |
+| `RESPONDI_REQUEST_LOG_CLEANUP_INTERVAL` | `cleanup_interval` |
+| `RESPONDI_REQUEST_LOG_MAX_BYTES` | `max_bytes` |
+| `RESPONDI_REQUEST_LOG_MAX_BODY_BYTES` | `max_body_bytes` |
+
+Booleans accept `true` or `false`; durations accept the same strings as the TOML
+file, such as `24h` or `1h 30m`. Empty environment values are ignored.
+
 ## What is stored
 
 A record carries the same routing, status, latency, token, and cost fields as

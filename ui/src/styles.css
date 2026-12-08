@@ -1218,6 +1218,14 @@ tbody tr:hover {
   text-transform: uppercase;
 }
 
+.inspect__title {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
 .inspect__head .muted {
   font-weight: 400;
   letter-spacing: 0;
@@ -1228,6 +1236,11 @@ tbody tr:hover {
   max-height: 320px;
   overflow: auto;
   background: var(--paper);
+}
+
+.inspect__code:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
 }
 
 .inspect__section {
@@ -1278,18 +1291,35 @@ tbody tr:hover {
 
 .transform-toggle {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
+  min-height: 32px;
   font-size: 11px;
+  cursor: pointer;
 }
 
 .transform-toggle input {
+  flex: none;
   margin: 0;
 }
 
 @media (max-width: 760px) {
   .inspect__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modal__head > :first-child {
+    min-width: 0;
+  }
+
+  .modal__head .page-actions {
+    width: auto;
+  }
+
+  .modal__sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

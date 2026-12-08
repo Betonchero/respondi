@@ -60,20 +60,20 @@ function inspectorMarkup(log, transforms, headers) {
   return `
     <div class="inspect">
       <div class="inspect__grid">
-        <section class="inspect__pane">
-          <div class="inspect__head"><span>OpenResponses request</span><span class="muted">client body</span></div>
+        <section class="inspect__pane" aria-labelledby="inspect-request-title">
+          <div class="inspect__head"><h3 class="inspect__title" id="inspect-request-title">OpenResponses request</h3><span class="muted">client body</span></div>
           ${bodyMarkup(log.request_body, 'Request body logging is off for this record.')}
         </section>
-        <section class="inspect__pane">
-          <div class="inspect__head"><span>Native request</span><span class="muted">as sent upstream</span></div>
+        <section class="inspect__pane" aria-labelledby="inspect-native-title">
+          <div class="inspect__head"><h3 class="inspect__title" id="inspect-native-title">Native request</h3><span class="muted">as sent upstream</span></div>
           ${headerMarkup(headers)}
           ${transformMarkup(transforms)}
-          <pre class="script-code inspect__code" data-native>${escapeHtml(pretty(log.upstream_request_before))}</pre>
+          <pre class="script-code inspect__code" data-native tabindex="0">${escapeHtml(pretty(log.upstream_request_before))}</pre>
           <p class="inspect__error error-text" data-error hidden></p>
         </section>
       </div>
-      <section class="inspect__pane inspect__pane--wide">
-        <div class="inspect__head"><span>Response</span><span class="muted">terminal resource</span></div>
+      <section class="inspect__pane inspect__pane--wide" aria-labelledby="inspect-response-title">
+        <div class="inspect__head"><h3 class="inspect__title" id="inspect-response-title">Response</h3><span class="muted">terminal resource</span></div>
         ${bodyMarkup(log.response_body, 'Response body logging is off for this record.')}
       </section>
     </div>`;
@@ -83,7 +83,7 @@ function bodyMarkup(body, empty) {
   if (body == null) {
     return `<p class="drawer-section__empty muted">${escapeHtml(empty)}</p>`;
   }
-  return `<pre class="script-code inspect__code">${escapeHtml(pretty(body))}</pre>`;
+  return `<pre class="script-code inspect__code" tabindex="0">${escapeHtml(pretty(body))}</pre>`;
 }
 
 function headerMarkup(headers) {

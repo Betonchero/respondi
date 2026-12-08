@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
   native upstream body, the applied transforms, and the terminal response.
   Transforms can be toggled to replay the stored jq scripts through
   `POST /ui/api/requests/{id}/preview`. Auth headers are never stored and
-  `env:` values stay redacted.
+  `env:` values stay redacted. Every `[request_log]` key has a
+  `RESPONDI_REQUEST_LOG_*` environment override.
 - Per-upstream and per-model extra HTTP headers, configured as
   `upstreams.<name>.headers` and
   `upstreams.<name>.models.<model>.headers`. Headers reach every adapter on

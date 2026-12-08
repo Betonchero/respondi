@@ -184,6 +184,14 @@ header values stay redacted.
 | `RESPONDI_STORE_PATH` | `store.path` |
 | `RESPONDI_STORE_RETENTION` | `store.retention` |
 | `RESPONDI_STORE_MAX_BYTES` | `store.max_bytes` |
+| `RESPONDI_REQUEST_LOG_ENABLED` | `request_log.enabled` |
+| `RESPONDI_REQUEST_LOG_REQUEST_BODY` | `request_log.request_body` |
+| `RESPONDI_REQUEST_LOG_RESPONSE_BODY` | `request_log.response_body` |
+| `RESPONDI_REQUEST_LOG_PATH` | `request_log.path` |
+| `RESPONDI_REQUEST_LOG_RETENTION` | `request_log.retention` |
+| `RESPONDI_REQUEST_LOG_CLEANUP_INTERVAL` | `request_log.cleanup_interval` |
+| `RESPONDI_REQUEST_LOG_MAX_BYTES` | `request_log.max_bytes` |
+| `RESPONDI_REQUEST_LOG_MAX_BODY_BYTES` | `request_log.max_body_bytes` |
 | `RUST_LOG` | `logging.level` |
 | `RESPONDI_HEALTHCHECK_URL` | The `healthcheck` command target, default `http://127.0.0.1:8080/healthz` |
 

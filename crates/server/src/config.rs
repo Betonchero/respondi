@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use respondi_core::{StaticModel, Transform, TransformConfig};
+use respondi_core::{HeaderSet, StaticModel, Transform, TransformConfig};
 use respondi_upstream_anthropic_messages::{ANTHROPIC_VERSION, CacheControl};
 use serde::Deserialize;
 
@@ -170,7 +170,7 @@ pub struct Upstream {
     /// conversation; `off` sends none.
     #[serde(default)]
     pub anthropic_cache_control: CacheControl,
-    /// jq transforms applied to the encoded request body.
+    /// Request transforms and extra headers, including per-model overrides.
     #[serde(flatten, default)]
     pub request_transforms: TransformConfig,
 }
@@ -654,6 +654,12 @@ impl Config {
                     });
                 }
             }
+            HeaderSet::compile(&self.upstreams[name].request_transforms).map_err(|error| {
+                ConfigError::Invalid {
+                    field: format!("upstreams.{name}.headers"),
+                    message: error.to_string(),
+                }
+            })?;
         }
         if !self.server.default_model.is_empty() {
             match crate::routing::split_model(
@@ -1004,6 +1010,57 @@ mod tests {
             .expect("model transforms");
         assert_eq!(model.request_transforms.len(), 1);
         assert_eq!(model.request_transforms[0].id, "effort");
+    }
+
+    #[test]
+    fn parses_provider_and_model_headers() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstreams.openrouter]
+            kind = "openai-chat"
+
+            [upstreams.openrouter.headers]
+            "HTTP-Referer" = "https://example.com"
+            "X-Title" = "respondi"
+
+            [upstreams.openrouter.models."deepseek-flash".headers]
+            "X-Model-Variant" = "flash"
+            "#,
+        )
+        .expect("config");
+        config.validate().expect("valid");
+
+        let upstream = &config.upstreams["openrouter"];
+        assert_eq!(
+            upstream
+                .request_transforms
+                .headers
+                .get("HTTP-Referer")
+                .map(String::as_str),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            upstream.request_transforms.models["deepseek-flash"]
+                .headers
+                .get("X-Model-Variant")
+                .map(String::as_str),
+            Some("flash")
+        );
+    }
+
+    #[test]
+    fn rejects_reserved_header_names() {
+        let config: Config = toml::from_str(
+            r#"
+            [upstreams.openai.headers]
+            Authorization = "secret"
+            "#,
+        )
+        .expect("config");
+        assert!(matches!(
+            config.validate(),
+            Err(ConfigError::Invalid { field, .. }) if field == "upstreams.openai.headers"
+        ));
     }
 
     #[test]

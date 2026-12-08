@@ -97,6 +97,7 @@ export function renderModels(container) {
             <th>Model</th>
             <th>Port</th>
             <th class="num">Scripts</th>
+            <th class="num hide-sm">Headers</th>
             <th class="num hide-sm">Context</th>
             <th class="num hide-sm">Max out</th>
             <th class="hide-sm">Capabilities</th>
@@ -190,6 +191,7 @@ function modelRow(model, port, names) {
       </td>
       <td>${port ? `<span class="chip chip--quiet">${escapeHtml(port)}</span>` : '<span class="muted">—</span>'}</td>
       <td class="num">${scriptsCell(model)}</td>
+      <td class="num hide-sm">${headersCell(model)}</td>
       <td class="num hide-sm">${model.context_window ? compact(model.context_window) : '—'}</td>
       <td class="num hide-sm">${model.max_output_tokens ? compact(model.max_output_tokens) : '—'}</td>
       <td class="hide-sm">${capabilities}</td>
@@ -204,6 +206,9 @@ function modelRow(model, port, names) {
 function openModel(model) {
   const scripts = [...(model.scripts || [])].sort((left, right) =>
     left.id.localeCompare(right.id),
+  );
+  const headers = [...(model.headers || [])].sort((left, right) =>
+    left.name.localeCompare(right.name),
   );
 
   openDrawer({
@@ -223,6 +228,7 @@ function openModel(model) {
         <dt>Reasoning</dt><dd>${reasoningMarkup(model)}</dd>
       </dl>
       ${scriptsSection(scripts)}
+      ${headersSection(headers)}
       <dl class="detail">
         <dt>Input</dt><dd>${priceDetail(model.pricing?.input)}</dd>
         <dt>Output</dt><dd>${priceDetail(model.pricing?.output)}</dd>
@@ -255,6 +261,51 @@ function scriptsCell(model) {
   if (count === 0) return '<span class="muted">—</span>';
   const label = count === 1 ? '1 resolved request script' : `${count} resolved request scripts`;
   return `<span class="chip chip--quiet" title="${label}">${count}</span>`;
+}
+
+function headersCell(model) {
+  const count = model.headers?.length || 0;
+  if (count === 0) return '<span class="muted">—</span>';
+  const label =
+    count === 1 ? '1 effective request header' : `${count} effective request headers`;
+  return `<span class="chip chip--quiet" title="${label}">${count}</span>`;
+}
+
+function headersSection(headers) {
+  const meta = headers.length === 0 ? 'none resolved' : `${headers.length} effective`;
+  if (headers.length === 0) {
+    return `<div class="drawer-section">
+      <h3 class="drawer-section__title">Headers <span class="muted">${meta}</span></h3>
+      <p class="muted drawer-section__empty">No extra request headers resolve for this model.</p>
+    </div>`;
+  }
+  return `<div class="drawer-section">
+    <h3 class="drawer-section__title">Headers <span class="muted">${meta}</span></h3>
+    <ul class="script-list">
+      ${headers
+        .map(
+          (header) => `<li>
+            <div class="script-item">
+              <span class="script-item__id">${escapeHtml(header.name)}</span>
+              <span class="script-item__source">${headerDetail(header)}</span>
+            </div>
+          </li>`,
+        )
+        .join('')}
+    </ul>
+  </div>`;
+}
+
+function headerDetail(header) {
+  const parts = [];
+  if (header.scope) parts.push(header.scope);
+  if (header.secret) {
+    parts.push(header.source || 'env');
+    parts.push('redacted');
+  } else {
+    parts.push(header.value ?? '—');
+  }
+  return parts.map(escapeHtml).join(' · ');
 }
 
 function scriptsSection(scripts) {

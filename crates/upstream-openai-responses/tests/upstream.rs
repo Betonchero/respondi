@@ -961,6 +961,51 @@ async fn completes_against_a_mock_upstream() {
 }
 
 #[tokio::test]
+async fn sends_provider_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .and(header("x-provider", "yes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "resp_1",
+            "model": "gpt-upstream",
+            "status": "completed",
+            "output": [{
+                "type": "message",
+                "id": "msg_1",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "hello", "annotations": []}]
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let client = OpenAiResponses::new(Config {
+        base_url: server.uri(),
+        api_key: Some("test-key".to_owned()),
+        default_model: "gpt-default".to_owned(),
+        reasoning_format: ReasoningFormat::default(),
+        reasoning_model_check: true,
+        timeout: Duration::from_secs(5),
+        connect_timeout: Duration::from_secs(2),
+        retry_attempts: 0,
+        retry_backoff: Duration::from_millis(1),
+        scripts_dir: PathBuf::new(),
+        request_transforms: TransformConfig {
+            headers: std::collections::BTreeMap::from([(
+                "X-Provider".to_owned(),
+                "yes".to_owned(),
+            )]),
+            ..TransformConfig::default()
+        },
+    })
+    .expect("client");
+
+    client.complete(base_request()).await.expect("completion");
+}
+
+#[tokio::test]
 async fn streams_events_from_a_mock_upstream() {
     let server = MockServer::start().await;
     let body = concat!(

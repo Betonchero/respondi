@@ -160,6 +160,7 @@ function upstreamsMarkup(upstreams) {
               default ${escapeHtml(upstream.default_model || '—')} · timeout ${upstream.timeout_secs}s · connect ${upstream.connect_timeout_secs}s · retries ${upstream.retry_attempts} × ${upstream.retry_backoff_ms}ms
             </div>
             ${extras.length ? `<div class="upstream-row__meta">${extras.join(' · ')}</div>` : ''}
+            ${headerLine(upstream.headers)}
             <div class="upstream-row__meta upstream-row__filters">
               catalog include ${globMarkup(upstream.include, 'all')} · exclude ${globMarkup(upstream.exclude, 'none')}
             </div>
@@ -171,6 +172,12 @@ function upstreamsMarkup(upstreams) {
         </div>`;
     })
     .join('');
+}
+
+function headerLine(headers) {
+  if (!Array.isArray(headers) || headers.length === 0) return '';
+  const names = headers.map((header) => header.name).join(', ');
+  return `<div class="upstream-row__meta">headers ${escapeHtml(names)}</div>`;
 }
 
 function globMarkup(globs, emptyLabel) {

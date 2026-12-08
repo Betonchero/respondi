@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use glob::Pattern;
 use reqwest::StatusCode;
 use respondi_core::{
-    Catalog, EnrichMode, ModelsDevData, ModelsDevSource, Pricing, RawTransforms, StaticModel,
-    enrich_from_models_dev, filter_models, merge_static, normalize_upstream,
+    Catalog, EnrichMode, HeaderSet, ModelsDevData, ModelsDevSource, Pricing, RawTransforms,
+    StaticModel, enrich_from_models_dev, filter_models, merge_static, normalize_upstream,
 };
 use serde_json::Value;
 use tracing::{info, warn};
@@ -51,6 +51,7 @@ struct UpstreamSource {
     url: String,
     api_key: Option<String>,
     auth: UpstreamAuth,
+    headers: HeaderSet,
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +153,13 @@ impl CatalogState {
                     .clone();
 
                 let models_dev = provider_models_dev(config, name, overrides)?;
+                let headers =
+                    HeaderSet::compile(&upstream.request_transforms).map_err(|error| {
+                        ConfigError::Invalid {
+                            field: format!("upstreams.{name}.headers"),
+                            message: error.to_string(),
+                        }
+                    })?;
 
                 let source = (!settings.upstream_path.is_empty()).then(|| UpstreamSource {
                     url: join_url(&upstream.base_url, &settings.upstream_path),
@@ -161,6 +169,7 @@ impl CatalogState {
                     } else {
                         UpstreamAuth::Bearer
                     },
+                    headers,
                 });
 
                 let mut payload = ProviderPayload::default();
@@ -414,6 +423,7 @@ impl CatalogState {
             };
         }
         let response = request
+            .headers(source.headers.provider_headers())
             .send()
             .await
             .map_err(|error| FetchError::Failed(error.to_string()))?;

@@ -32,7 +32,8 @@ front-door response, or on the model catalog. Catalog reshaping uses the
 separate `catalog.transforms` mechanism described in [catalog](catalog.md).
 
 Transforms cannot change the upstream URL, HTTP method, or headers. Those
-belong to the adapter.
+belong to the adapter. Extra headers are a separate mechanism: see
+[request headers](request-headers.md).
 
 ## Defining a transform
 

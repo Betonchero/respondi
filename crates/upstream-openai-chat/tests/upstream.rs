@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use respondi_core::{Transform, TransformConfig, Upstream, UpstreamError};
+use respondi_core::{ModelTransforms, Transform, TransformConfig, Upstream, UpstreamError};
 use respondi_ir::{
     Event, Finish, Item, Message, Part, ReasoningEffort, Request, Role, TextFormat, Tool, ToolCall,
     ToolChoice, ToolMode, ToolOutput,
@@ -729,6 +730,7 @@ async fn applies_request_transforms_to_the_upstream_body() {
     request.reasoning_effort = Some(ReasoningEffort::XHigh);
 
     let transforms = TransformConfig {
+        headers: Default::default(),
         request_transforms: vec![Transform {
             id: "effort".to_owned(),
             script: Some(
@@ -745,6 +747,72 @@ async fn applies_request_transforms_to_the_upstream_body() {
         .await
         .expect("completion");
     assert_eq!(response.model, "gpt-upstream");
+}
+
+#[tokio::test]
+async fn sends_provider_and_model_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("x-provider", "provider"))
+        .and(header("x-model", "model"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "chatcmpl_1",
+            "model": "gpt-upstream",
+            "choices": [{
+                "message": {"role": "assistant", "content": "hello"},
+                "finish_reason": "stop"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let transforms = TransformConfig {
+        headers: BTreeMap::from([("X-Provider".to_owned(), "provider".to_owned())]),
+        request_transforms: Vec::new(),
+        models: BTreeMap::from([(
+            "gpt-test".to_owned(),
+            ModelTransforms {
+                headers: BTreeMap::from([("X-Model".to_owned(), "model".to_owned())]),
+                request_transforms: Vec::new(),
+            },
+        )]),
+    };
+
+    client_with_transforms(server.uri(), transforms)
+        .complete(base_request())
+        .await
+        .expect("completion");
+}
+
+#[tokio::test]
+async fn sends_headers_on_streaming_requests() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(header("accept", "text/event-stream"))
+        .and(header("x-provider", "yes"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("data: [DONE]\n\n"),
+        )
+        .mount(&server)
+        .await;
+
+    let transforms = TransformConfig {
+        headers: BTreeMap::from([("X-Provider".to_owned(), "yes".to_owned())]),
+        ..TransformConfig::default()
+    };
+    let mut request = base_request();
+    request.stream = true;
+    let mut stream = client_with_transforms(server.uri(), transforms)
+        .stream(request)
+        .await
+        .expect("stream");
+    while let Some(event) = stream.next().await {
+        event.expect("event");
+    }
 }
 
 #[tokio::test]

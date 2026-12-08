@@ -64,11 +64,28 @@ Each table is one provider. The table name is the routing prefix.
 | `retry_attempts` | `2` | Retries for transient failures: timeouts, connection errors, 408, 429, and 5xx. |
 | `retry_backoff_ms` | `250` | Base delay between retries; backoff is linear. |
 | `scripts_dir` | empty | Directory for relative transform `path` values. |
+| `headers` | empty | Extra HTTP headers for every model on this upstream. See [request headers](request-headers.md). |
 | `anthropic_version` | `2023-06-01` | Anthropic only: the `anthropic-version` header. |
 | `anthropic_cache_control` | `auto` | Anthropic only: `auto` sends a top-level `cache_control` marker; `off` sends none. |
 
 `reasoning-format` may not be empty, may contain at most 64 characters, and may
 not be `unknown`, which is reserved for raw-only replay.
+
+Per-model headers live beside per-model transforms:
+
+```toml
+[upstreams.openrouter.headers]
+"HTTP-Referer" = "https://example.com"
+"X-Title" = "respondi"
+
+[upstreams.openrouter.models."deepseek-flash".headers]
+"X-Model-Variant" = "flash"
+```
+
+Model headers override provider headers with the same case-insensitive name.
+`env:NAME` values are resolved at startup and redacted in the dashboard.
+Adapter-managed headers such as `Authorization`, `Content-Type`, and `Accept`
+may not be set here. The full rules are in [request headers](request-headers.md).
 
 Provider-specific behavior and mapping tables are in [upstreams](upstreams.md).
 Request transforms are in [transforms](transforms.md).

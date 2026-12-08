@@ -12,6 +12,8 @@ the working contract for changes in this repository; details live in `docs/`.
 - [Configuration](docs/configuration.md) for every config field and env override.
 - [Upstreams](docs/upstreams.md) for adapter mappings and provider behavior.
 - [Transforms](docs/transforms.md) before writing or changing jq scripts.
+- [Request headers](docs/request-headers.md) for per-upstream and per-model
+  extra headers.
 - [Reasoning](docs/reasoning.md) for provenance and replay rules.
 - [Media](docs/media.md), [persistence](docs/persistence.md), and
   [catalog](docs/catalog.md) for those subsystems.

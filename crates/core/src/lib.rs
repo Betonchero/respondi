@@ -10,6 +10,7 @@ pub mod assemble;
 pub mod catalog;
 pub mod convert;
 pub mod error;
+pub mod headers;
 pub mod ids;
 pub mod reasoning;
 pub mod transforms;
@@ -22,6 +23,7 @@ pub use catalog::{
     normalize_upstream, usage_cost_usd,
 };
 pub use error::{ConvertError, UpstreamError};
+pub use headers::{HeaderError, HeaderInfo, HeaderSet};
 pub use reasoning::ReasoningFormat;
 pub use transforms::{
     ModelTransforms, RawTransforms, ResolvedTransform, Transform, TransformConfig, TransformError,

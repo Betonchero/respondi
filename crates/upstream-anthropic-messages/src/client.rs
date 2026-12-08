@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, future, stream};
-use respondi_core::{EventStream, Transforms, Upstream, UpstreamError};
+use respondi_core::{EventStream, HeaderSet, Transforms, Upstream, UpstreamError};
 use respondi_ir::{Event, Request, Response};
 
 use crate::config::Config;
@@ -13,6 +13,7 @@ pub struct AnthropicMessages {
     config: Config,
     client: reqwest::Client,
     transforms: Transforms,
+    headers: HeaderSet,
 }
 
 impl AnthropicMessages {
@@ -24,10 +25,12 @@ impl AnthropicMessages {
             .build()
             .map_err(|error| UpstreamError::Network(error.to_string()))?;
         let transforms = Transforms::compile(&config.request_transforms, &config.scripts_dir)?;
+        let headers = HeaderSet::compile(&config.request_transforms)?;
         Ok(Self {
             config,
             client,
             transforms,
+            headers,
         })
     }
 
@@ -121,10 +124,14 @@ impl Upstream for AnthropicMessages {
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode_with(&request, &model, &self.request_options())?;
         let payload = self.transforms.apply(&model, payload)?;
+        let headers = self.headers.for_model(&model);
 
         let url = self.endpoint();
         let response = self
-            .send_with_retry(|| self.apply_auth(self.client.post(&url).json(&payload)))
+            .send_with_retry(|| {
+                self.apply_auth(self.client.post(&url).json(&payload))
+                    .headers(headers.clone())
+            })
             .await?;
 
         let status = response.status();
@@ -147,6 +154,7 @@ impl Upstream for AnthropicMessages {
             .unwrap_or_else(|| self.config.default_model.clone());
         let payload = crate::request::encode_with(&request, &model, &self.request_options())?;
         let payload = self.transforms.apply(&model, payload)?;
+        let headers = self.headers.for_model(&model);
 
         let url = self.endpoint();
         let response = self
@@ -156,7 +164,7 @@ impl Upstream for AnthropicMessages {
                     .post(&url)
                     .header(reqwest::header::ACCEPT, "text/event-stream")
                     .json(&payload);
-                self.apply_auth(builder)
+                self.apply_auth(builder).headers(headers.clone())
             })
             .await?;
 

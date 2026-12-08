@@ -79,6 +79,39 @@ async fn lists_models_from_the_upstream() {
 }
 
 #[tokio::test]
+async fn sends_provider_headers_to_catalog_discovery() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .and(header("x-provider", "yes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "object": "list",
+            "data": [{
+                "id": "mock-model",
+                "object": "model",
+                "created": 1700000000,
+                "owned_by": "mock"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut settings = config(server.uri());
+    settings
+        .upstreams
+        .get_mut("openai")
+        .expect("upstream")
+        .request_transforms
+        .headers
+        .insert("X-Provider".to_owned(), "yes".to_owned());
+
+    let (status, body) = get_models(AppState::from_config(&settings).expect("state")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"][0]["id"], "openai/mock-model");
+}
+
+#[tokio::test]
 async fn uses_google_api_key_for_gemini_catalog() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

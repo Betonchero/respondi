@@ -889,6 +889,7 @@ async fn applies_request_transforms_to_the_upstream_body() {
     request.reasoning_effort = Some(ReasoningEffort::Low);
 
     let transforms = TransformConfig {
+        headers: Default::default(),
         request_transforms: vec![Transform {
             id: "effort".to_owned(),
             script: Some(
@@ -905,6 +906,32 @@ async fn applies_request_transforms_to_the_upstream_body() {
         .await
         .expect("completion");
     assert_eq!(response.model, "claude-upstream");
+}
+
+#[tokio::test]
+async fn sends_provider_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/messages"))
+        .and(header("x-provider", "yes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_1",
+            "model": "claude-upstream",
+            "content": [],
+            "stop_reason": "end_turn"
+        })))
+        .mount(&server)
+        .await;
+
+    let transforms = TransformConfig {
+        headers: std::collections::BTreeMap::from([("X-Provider".to_owned(), "yes".to_owned())]),
+        ..TransformConfig::default()
+    };
+
+    client_with_transforms(server.uri(), transforms)
+        .complete(base_request())
+        .await
+        .expect("completion");
 }
 
 #[tokio::test]

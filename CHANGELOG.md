@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-upstream and per-model extra HTTP headers, configured as
+  `upstreams.<name>.headers` and
+  `upstreams.<name>.models.<model>.headers`. Headers reach every adapter on
+  buffered and streaming calls, provider headers also apply to catalog
+  discovery, `env:NAME` values are resolved secretly, and the dashboard lists
+  the effective headers while redacting secrets.
+
 ### Changed
 
 - Gemini Interactions maps `instructions` directly to `system_instruction` and

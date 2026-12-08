@@ -27,6 +27,7 @@ axum = { version = "0.8", features = ["ws"] }
 bytes = "1"
 futures-util = "0.3"
 glob = "0.3"
+http = "1"
 humantime = "2"
 humantime-serde = "1"
 jaq-core = "3.1"

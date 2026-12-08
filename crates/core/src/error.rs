@@ -45,6 +45,14 @@ pub enum UpstreamError {
         /// A human-readable explanation.
         message: String,
     },
+    /// A configured request header is invalid.
+    #[error("header {name:?} failed: {message}")]
+    Headers {
+        /// The header name.
+        name: String,
+        /// A human-readable explanation.
+        message: String,
+    },
 }
 
 impl UpstreamError {
@@ -72,7 +80,7 @@ impl UpstreamError {
             },
             Self::Timeout => 504,
             Self::Network(_) | Self::Protocol(_) => 502,
-            Self::Transform { .. } => 500,
+            Self::Transform { .. } | Self::Headers { .. } => 500,
         }
     }
 
@@ -92,7 +100,10 @@ impl UpstreamError {
                 },
             },
             Self::Timeout => "timeout",
-            Self::Network(_) | Self::Protocol(_) | Self::Transform { .. } => "server_error",
+            Self::Network(_)
+            | Self::Protocol(_)
+            | Self::Transform { .. }
+            | Self::Headers { .. } => "server_error",
         }
     }
 
@@ -115,6 +126,9 @@ impl UpstreamError {
             Self::Unsupported(message) => message.clone(),
             Self::Transform { name, message } => {
                 format!("transform {name:?} failed: {message}")
+            }
+            Self::Headers { name, message } => {
+                format!("header {name:?} failed: {message}")
             }
         }
     }

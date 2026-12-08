@@ -32,8 +32,9 @@ The project is intentionally narrow: one protocol in, many providers out.
   Anthropic Messages, and Gemini Interactions.
 - Gateway-owned `previous_response_id` backed by an optional `redb` store;
   persistence is opt-in per request with `store: true`.
-- TOML configuration with environment overrides, per-upstream jq request
-  transforms, and an optional `GET /v1/models` catalog extension.
+- TOML configuration with environment overrides, per-upstream and per-model jq
+  request transforms and extra HTTP headers, and an optional `GET /v1/models`
+  catalog extension.
 - A read-only operator dashboard at `/ui/`, health checks, structured logs,
   in-process metrics, and request IDs.
 - A static musl Docker image on distroless: non-root, read-only root filesystem,
@@ -154,6 +155,7 @@ configuration. Build the frontend with `make ui`.
 | [docs/configuration.md](docs/configuration.md) | Full TOML and environment configuration reference. |
 | [docs/upstreams.md](docs/upstreams.md) | Adapter behavior and provider mapping tables. |
 | [docs/transforms.md](docs/transforms.md) | How jq request transforms run, order, and precedence. |
+| [docs/request-headers.md](docs/request-headers.md) | Per-upstream and per-model extra HTTP headers. |
 | [docs/reasoning.md](docs/reasoning.md) | Reasoning fields, provenance, replay, and prompt caching. |
 | [docs/media.md](docs/media.md) | Image, file, and video inputs; limits and store safety. |
 | [docs/persistence.md](docs/persistence.md) | `previous_response_id` and the optional `redb` store. |

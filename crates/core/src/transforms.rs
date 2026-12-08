@@ -32,20 +32,26 @@ pub struct Transform {
     pub path: Option<String>,
 }
 
-/// Provider-level request transforms plus per-model overrides.
+/// Provider-level request transforms and headers plus per-model overrides.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TransformConfig {
+    /// Extra HTTP headers applied to every model.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     /// Transforms applied to every model.
     #[serde(default)]
     pub request_transforms: Vec<Transform>,
-    /// Model-specific transforms, keyed by model name.
+    /// Model-specific transforms and headers, keyed by model name.
     #[serde(default)]
     pub models: BTreeMap<String, ModelTransforms>,
 }
 
-/// Transforms for a single model.
+/// Transforms and headers for a single model.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ModelTransforms {
+    /// Extra HTTP headers that override or extend the provider-level headers.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     /// Transforms that override or extend the provider-level transforms.
     #[serde(default)]
     pub request_transforms: Vec<Transform>,
@@ -346,6 +352,7 @@ mod tests {
         models: BTreeMap<String, ModelTransforms>,
     ) -> TransformConfig {
         TransformConfig {
+            headers: BTreeMap::new(),
             request_transforms: transforms,
             models,
         }
@@ -382,6 +389,7 @@ mod tests {
                 BTreeMap::from([(
                     "deepseek-flash".to_owned(),
                     ModelTransforms {
+                        headers: BTreeMap::new(),
                         request_transforms: vec![
                             inline("effort", r#".reasoning_effort = "max""#),
                             inline("add", r#".added = true"#),

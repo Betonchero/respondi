@@ -21,7 +21,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
-use respondi_core::{ResolvedTransform, Transforms, Upstream as UpstreamTrait};
+use respondi_core::{
+    HeaderInfo, HeaderSet, ResolvedTransform, Transforms, Upstream as UpstreamTrait,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -265,9 +267,14 @@ pub struct UpstreamInfo {
     pub include: Vec<String>,
     /// Catalog exclude globs applied to this upstream.
     pub exclude: Vec<String>,
+    /// Provider-level extra headers, with secret values redacted.
+    pub headers: Vec<HeaderInfo>,
     /// Compiled request transforms, used to resolve per-model scripts.
     #[serde(skip)]
     transforms: Transforms,
+    /// Compiled extra headers, used to resolve per-model headers.
+    #[serde(skip)]
+    header_set: HeaderSet,
 }
 
 /// One resolved request script attached to a catalog model.
@@ -315,7 +322,17 @@ impl UiConfig {
                     std::path::Path::new(&upstream.scripts_dir),
                 )
                 .unwrap_or_default();
-                upstream_info(name, upstream, default_model, include, exclude, transforms)
+                let header_set =
+                    HeaderSet::compile(&upstream.request_transforms).unwrap_or_default();
+                upstream_info(
+                    name,
+                    upstream,
+                    default_model,
+                    include,
+                    exclude,
+                    transforms,
+                    header_set,
+                )
             })
             .collect();
 
@@ -373,7 +390,9 @@ impl UiConfig {
                 scripts_dir: String::new(),
                 include: Vec::new(),
                 exclude: Vec::new(),
+                headers: Vec::new(),
                 transforms: Transforms::default(),
+                header_set: HeaderSet::default(),
             })
             .collect();
         Self {
@@ -415,7 +434,9 @@ fn upstream_info(
     include: Vec<String>,
     exclude: Vec<String>,
     transforms: Transforms,
+    header_set: HeaderSet,
 ) -> UpstreamInfo {
+    let headers = header_set.provider_info();
     UpstreamInfo {
         name: name.to_owned(),
         kind: upstream.kind.clone(),
@@ -431,7 +452,9 @@ fn upstream_info(
         scripts_dir: upstream.scripts_dir.clone(),
         include,
         exclude,
+        headers,
         transforms,
+        header_set,
     }
 }
 
@@ -501,6 +524,16 @@ impl UiState {
             .collect();
         scripts.sort_by(|left, right| left.id.cmp(&right.id));
         scripts
+    }
+
+    /// The effective extra headers for one upstream model, sorted by name.
+    pub fn headers_for(&self, upstream: &str, model: &str) -> Vec<HeaderInfo> {
+        self.config
+            .upstreams
+            .iter()
+            .find(|entry| entry.name == upstream)
+            .map(|entry| entry.header_set.info_for(model))
+            .unwrap_or_default()
     }
 
     /// The process start time as Unix seconds.
@@ -1066,6 +1099,9 @@ async fn list_models(State(state): State<AppState>) -> Json<Value> {
             entry["scripts"] =
                 serde_json::to_value(ui.scripts_for(&qualified.name, qualified.model))
                     .unwrap_or_else(|_| Value::Array(Vec::new()));
+            entry["headers"] =
+                serde_json::to_value(ui.headers_for(&qualified.name, qualified.model))
+                    .unwrap_or_else(|_| Value::Array(Vec::new()));
         }
     }
     Json(json!({
@@ -1303,10 +1339,15 @@ mod tests {
         let mut config = Config::default();
         let upstream = Upstream {
             request_transforms: TransformConfig {
+                headers: BTreeMap::from([("X-Provider".to_owned(), "provider".to_owned())]),
                 request_transforms: vec![inline("z", "."), inline("a", ".")],
                 models: BTreeMap::from([(
                     "deepseek-flash".to_owned(),
                     ModelTransforms {
+                        headers: BTreeMap::from([
+                            ("x-provider".to_owned(), "model".to_owned()),
+                            ("X-Model".to_owned(), "m".to_owned()),
+                        ]),
                         request_transforms: vec![inline("a", ".x = 1"), inline("m", ".")],
                     },
                 )]),
@@ -1335,5 +1376,16 @@ mod tests {
         assert_eq!(scripts[0].script, ".x = 1");
         assert_eq!(state.scripts_for("openai", "other").len(), 2);
         assert!(state.scripts_for("missing", "other").is_empty());
+
+        let headers = state.headers_for("openai", "deepseek-flash");
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers[0].name, "X-Model");
+        assert_eq!(headers[1].name, "x-provider");
+        assert_eq!(headers[1].value.as_deref(), Some("model"));
+        assert_eq!(headers[1].scope, "model");
+        let other = state.headers_for("openai", "other");
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].value.as_deref(), Some("provider"));
+        assert!(state.headers_for("missing", "other").is_empty());
     }
 }

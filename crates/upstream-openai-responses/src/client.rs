@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use futures_util::{StreamExt, future, stream};
-use respondi_core::{EventStream, Transforms, Upstream, UpstreamError};
+use respondi_core::{EventStream, HeaderSet, Transforms, Upstream, UpstreamError};
 use respondi_ir::{Event, Request, Response};
 
 use crate::config::Config;
@@ -13,6 +13,7 @@ pub struct OpenAiResponses {
     config: Config,
     client: reqwest::Client,
     transforms: Transforms,
+    headers: HeaderSet,
 }
 
 impl OpenAiResponses {
@@ -24,10 +25,12 @@ impl OpenAiResponses {
             .build()
             .map_err(|error| UpstreamError::Network(error.to_string()))?;
         let transforms = Transforms::compile(&config.request_transforms, &config.scripts_dir)?;
+        let headers = HeaderSet::compile(&config.request_transforms)?;
         Ok(Self {
             config,
             client,
             transforms,
+            headers,
         })
     }
 
@@ -99,6 +102,7 @@ impl Upstream for OpenAiResponses {
             self.config.reasoning_model_check,
         )?;
         let payload = self.transforms.apply(&model, payload)?;
+        let headers = self.headers.for_model(&model);
 
         let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
         let response = self
@@ -107,7 +111,7 @@ impl Upstream for OpenAiResponses {
                 if let Some(api_key) = &self.config.api_key {
                     builder = builder.bearer_auth(api_key);
                 }
-                builder
+                builder.headers(headers.clone())
             })
             .await?;
 
@@ -136,6 +140,7 @@ impl Upstream for OpenAiResponses {
             self.config.reasoning_model_check,
         )?;
         let payload = self.transforms.apply(&model, payload)?;
+        let headers = self.headers.for_model(&model);
 
         let url = format!("{}/responses", self.config.base_url.trim_end_matches('/'));
         let response = self
@@ -148,7 +153,7 @@ impl Upstream for OpenAiResponses {
                 if let Some(api_key) = &self.config.api_key {
                     builder = builder.bearer_auth(api_key);
                 }
-                builder
+                builder.headers(headers.clone())
             })
             .await?;
 

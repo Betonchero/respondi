@@ -101,6 +101,24 @@ retry_backoff_ms = 250
 # Copy the scripts you need from `examples/transforms`.
 scripts_dir = "scripts"
 
+# Extra HTTP headers sent with every request to this upstream, including
+# catalog discovery. A value written as `env:NAME` is read at startup and is
+# shown as `env:NAME` in the dashboard, never as the resolved secret.
+# Adapter-managed headers (authorization, x-api-key, x-goog-api-key,
+# anthropic-version, content-type, accept, content-length, host, connection,
+# transfer-encoding) may not be set here.
+#
+# [upstreams.openai.headers]
+# "HTTP-Referer" = "https://example.com"
+# "X-Title" = "respondi"
+# "X-Custom-Key" = "env:MY_CUSTOM_HEADER"
+#
+# Per-model headers override provider headers with the same case-insensitive
+# name and apply only to that provider-native model id.
+#
+# [upstreams.openai.models."gpt-4o-mini".headers]
+# "X-Model-Variant" = "mini"
+
 # Add more providers under their own names. Then point server.default_model at
 # one of them, for example "openrouter/liquid/lfm-3-1.7b".
 # [upstreams.openrouter]
